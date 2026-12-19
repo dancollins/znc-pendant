@@ -1,0 +1,8 @@
+id: no-comments-bash
+language: Bash
+severity: error
+message: Comments are not allowed in source files; document in docs/*.md instead.
+rule:
+  kind: comment
+  not:
+    regex: '^#!'

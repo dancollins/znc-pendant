@@ -1,0 +1,6 @@
+id: no-comments-yaml
+language: Yaml
+severity: error
+message: Comments are not allowed in source files; document in docs/*.md instead.
+rule:
+  kind: comment

@@ -1,5 +1,3 @@
-# SPDX-License-Identifier: Apache-2.0
-
 config BOARD_CYD
 	select SOC_ESP32
 	select SOC_ESP32_PROCPU if BOARD_CYD_ESP32_PROCPU

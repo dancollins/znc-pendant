@@ -1,5 +1,3 @@
-# SPDX-License-Identifier: Apache-2.0
-
 config APP_TOUCH_RAW
 	bool "Stream raw XPT2046 samples instead of using the input driver"
 	depends on SPI

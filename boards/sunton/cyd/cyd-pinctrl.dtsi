@@ -1,7 +1,3 @@
-/*
- * SPDX-License-Identifier: Apache-2.0
- */
-
 #include <zephyr/dt-bindings/pinctrl/esp32-pinctrl.h>
 
 &pinctrl {
@@ -17,7 +13,6 @@
 		};
 	};
 
-	/* ILI9341 TFT (HSPI) */
 	spim2_default: spim2_default {
 		group1 {
 			pinmux = <SPIM2_MISO_GPIO12>,
@@ -31,10 +26,6 @@
 		};
 	};
 
-	/*
-	 * XPT2046 resistive touch (VSPI, re-routed through the GPIO matrix).
-	 * Note: this means the micro-SD slot (GPIO 18/19/23/5) is unused.
-	 */
 	spim3_default: spim3_default {
 		group1 {
 			pinmux = <SPIM3_MISO_GPIO39>,

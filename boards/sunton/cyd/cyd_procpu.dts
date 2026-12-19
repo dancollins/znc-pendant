@@ -1,20 +1,3 @@
-/*
- * Sunton ESP32-2432S028R "Cheap Yellow Display" (resistive touch, ILI9341).
- *
- * Pinout (classic single micro-USB variant):
- *   TFT   ILI9341  HSPI  SCLK 14, MOSI 13, MISO 12, CS 15, DC 2, BL 21,
- *                        RST tied to EN
- *   Touch XPT2046        SCLK 25, MOSI 32, MISO 39, CS 33, IRQ 36
- *   RGB LED (active low) R 4, G 16, B 17
- *   LDR                  GPIO 34 (ADC1 ch6)
- *   Speaker amp          GPIO 26 (DAC2)
- *   micro-SD   VSPI      SCLK 18, MOSI 23, MISO 19, CS 5  (not enabled)
- *   P3 header            GPIO 35 (input only), 22, 21 (shared with BL!)
- *   CN1 header           GPIO 22, 27
- *   BOOT button          GPIO 0
- *
- * SPDX-License-Identifier: Apache-2.0
- */
 /dts-v1/;
 
 #include <espressif/esp32/esp32.dtsi>
@@ -95,10 +78,8 @@
 			compatible = "ilitek,ili9341";
 			reg = <0>;
 			mipi-max-frequency = <DT_FREQ_M(40)>;
-			/* Panel wants big-endian RGB565 and RGB (not BGR) order */
 			pixel-format = <PANEL_PIXEL_FORMAT_RGB_565X>;
 			red-blue-swap;
-			/* Portrait, USB connector at the bottom */
 			rotation = <0>;
 			width = <240>;
 			height = <320>;
@@ -119,7 +100,6 @@
 };
 
 &gpio0 {
-	/* 6-11: SPI flash */
 	gpio-reserved-ranges = <6 6>;
 	status = "okay";
 };
@@ -134,7 +114,6 @@
 	status = "okay";
 	pinctrl-0 = <&spim2_default>;
 	pinctrl-names = "default";
-	/* 12-15 are the native HSPI pins; the display is write-only */
 	use-iomux;
 	half-duplex;
 };
@@ -150,8 +129,7 @@
 		compatible = "xptek,xpt2046";
 		reg = <0>;
 		spi-max-frequency = <DT_FREQ_M(2)>;
-		int-gpios = <&gpio1 4 GPIO_ACTIVE_LOW>; /* GPIO36 */
-		/* Raw ADC range at the screen edges, calibrated on one unit */
+		int-gpios = <&gpio1 4 GPIO_ACTIVE_LOW>;
 		min-x = <270>;
 		min-y = <152>;
 		max-x = <3817>;
@@ -161,11 +139,6 @@
 		screen-width = <240>;
 		screen-height = <320>;
 		inverted-y;
-		/*
-		 * z = z1 + 4096 - z2 varies strongly with position (lowest at the
-		 * top-left), and noisy samples while pressing/releasing are not
-		 * low-z, so keep this low and filter settling above the driver.
-		 */
 		z-threshold = <200>;
 		reads = <5>;
 	};

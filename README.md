@@ -27,3 +27,15 @@ west build -b cyd/esp32/procpu znc-pendant/app
 west flash
 west espressif monitor
 ```
+
+## Lint
+
+```sh
+pip install -r znc-pendant/scripts/requirements-lint.txt
+znc-pendant/scripts/lint.sh
+```
+
+## Documentation
+
+- [docs/decisions.md](docs/decisions.md): decisions agreed by the project owner
+- [docs/spec/](docs/spec/README.md): how it works

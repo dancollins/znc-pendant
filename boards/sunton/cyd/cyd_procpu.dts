@@ -1,0 +1,188 @@
+/*
+ * Sunton ESP32-2432S028R "Cheap Yellow Display" (resistive touch, ILI9341).
+ *
+ * Pinout (classic single micro-USB variant):
+ *   TFT   ILI9341  HSPI  SCLK 14, MOSI 13, MISO 12, CS 15, DC 2, BL 21,
+ *                        RST tied to EN
+ *   Touch XPT2046        SCLK 25, MOSI 32, MISO 39, CS 33, IRQ 36
+ *   RGB LED (active low) R 4, G 16, B 17
+ *   LDR                  GPIO 34 (ADC1 ch6)
+ *   Speaker amp          GPIO 26 (DAC2)
+ *   micro-SD   VSPI      SCLK 18, MOSI 23, MISO 19, CS 5  (not enabled)
+ *   P3 header            GPIO 35 (input only), 22, 21 (shared with BL!)
+ *   CN1 header           GPIO 22, 27
+ *   BOOT button          GPIO 0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+/dts-v1/;
+
+#include <espressif/esp32/esp32.dtsi>
+#include "cyd-pinctrl.dtsi"
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <zephyr/dt-bindings/mipi_dbi/mipi_dbi.h>
+#include <zephyr/dt-bindings/display/panel.h>
+#include <espressif/partitions_0x1000_default_4M.dtsi>
+
+/ {
+	model = "Sunton ESP32-2432S028R (CYD) PROCPU";
+	compatible = "sunton,esp32-2432s028r", "espressif,esp32";
+
+	aliases {
+		uart-0 = &uart0;
+		sw0 = &boot_button;
+		led0 = &led_red;
+		led1 = &led_green;
+		led2 = &led_blue;
+		backlight = &backlight;
+		watchdog0 = &wdt0;
+	};
+
+	chosen {
+		zephyr,sram = &sram1;
+		zephyr,console = &uart0;
+		zephyr,shell-uart = &uart0;
+		zephyr,flash = &flash0;
+		zephyr,code-partition = &slot0_partition;
+		zephyr,bt-hci = &esp32_bt_hci;
+		zephyr,display = &ili9341;
+		zephyr,touch = &xpt2046;
+	};
+
+	buttons {
+		compatible = "gpio-keys";
+
+		boot_button: button_0 {
+			gpios = <&gpio0 0 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			label = "BOOT Button";
+			zephyr,code = <INPUT_KEY_0>;
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led_red: led_r {
+			gpios = <&gpio0 4 GPIO_ACTIVE_LOW>;
+			label = "RGB red";
+		};
+
+		led_green: led_g {
+			gpios = <&gpio0 16 GPIO_ACTIVE_LOW>;
+			label = "RGB green";
+		};
+
+		led_blue: led_b {
+			gpios = <&gpio0 17 GPIO_ACTIVE_LOW>;
+			label = "RGB blue";
+		};
+
+		backlight: backlight {
+			gpios = <&gpio0 21 GPIO_ACTIVE_HIGH>;
+			label = "TFT backlight";
+		};
+	};
+
+	mipi_dbi {
+		compatible = "zephyr,mipi-dbi-spi";
+		spi-dev = <&spi2>;
+		dc-gpios = <&gpio0 2 GPIO_ACTIVE_HIGH>;
+		write-only;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		ili9341: ili9341@0 {
+			compatible = "ilitek,ili9341";
+			reg = <0>;
+			mipi-max-frequency = <DT_FREQ_M(40)>;
+			/* Panel wants big-endian RGB565 and RGB (not BGR) order */
+			pixel-format = <PANEL_PIXEL_FORMAT_RGB_565X>;
+			red-blue-swap;
+			/* Portrait, USB connector at the bottom */
+			rotation = <0>;
+			width = <240>;
+			height = <320>;
+		};
+	};
+};
+
+&flash0 {
+	reg = <0x0 DT_SIZE_M(4)>;
+	ranges = <0x0 0x0 DT_SIZE_M(4)>;
+};
+
+&uart0 {
+	status = "okay";
+	current-speed = <115200>;
+	pinctrl-0 = <&uart0_default>;
+	pinctrl-names = "default";
+};
+
+&gpio0 {
+	/* 6-11: SPI flash */
+	gpio-reserved-ranges = <6 6>;
+	status = "okay";
+};
+
+&gpio1 {
+	status = "okay";
+};
+
+&spi2 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+	pinctrl-0 = <&spim2_default>;
+	pinctrl-names = "default";
+	/* 12-15 are the native HSPI pins; the display is write-only */
+	use-iomux;
+	half-duplex;
+};
+
+&spi3 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	status = "okay";
+	pinctrl-0 = <&spim3_default>;
+	pinctrl-names = "default";
+
+	xpt2046: xpt2046@0 {
+		compatible = "xptek,xpt2046";
+		reg = <0>;
+		spi-max-frequency = <DT_FREQ_M(2)>;
+		int-gpios = <&gpio1 4 GPIO_ACTIVE_LOW>; /* GPIO36 */
+		/* Raw ADC range at the screen edges, calibrated on one unit */
+		min-x = <270>;
+		min-y = <152>;
+		max-x = <3817>;
+		max-y = <3746>;
+		touchscreen-size-x = <240>;
+		touchscreen-size-y = <320>;
+		screen-width = <240>;
+		screen-height = <320>;
+		inverted-y;
+		/*
+		 * z = z1 + 4096 - z2 varies strongly with position (lowest at the
+		 * top-left), and noisy samples while pressing/releasing are not
+		 * low-z, so keep this low and filter settling above the driver.
+		 */
+		z-threshold = <200>;
+		reads = <5>;
+	};
+};
+
+&adc0 {
+	status = "okay";
+};
+
+&trng0 {
+	status = "okay";
+};
+
+&esp32_bt_hci {
+	status = "okay";
+};
+
+&wifi {
+	status = "okay";
+};

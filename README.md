@@ -3,3 +3,27 @@
 Just another CNC pendant - but with Zephyr!
 
 Inspired by several others; jog2k, chipmagnet and fluidnc!
+
+## Workspace setup
+
+This repo is the west manifest (T2 topology). From an empty parent directory:
+
+```sh
+git clone git@github.com:dancollins/znc-pendant.git
+python -m venv .venv && . .venv/bin/activate && pip install west
+west init -l znc-pendant
+west update
+west packages pip --install
+west blobs fetch hal_espressif
+```
+
+## Build / flash
+
+Target is a Sunton ESP32-2432S028R "Cheap Yellow Display" (board `cyd`, defined in
+`boards/sunton/cyd`).
+
+```sh
+west build -b cyd/esp32/procpu znc-pendant/app
+west flash
+west espressif monitor
+```

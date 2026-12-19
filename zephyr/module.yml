@@ -1,0 +1,4 @@
+name: znc-pendant
+build:
+  settings:
+    board_root: .

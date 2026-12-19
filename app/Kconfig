@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config APP_TOUCH_RAW
+	bool "Stream raw XPT2046 samples instead of using the input driver"
+	depends on SPI
+	help
+	  Bypasses the XPT2046 input driver and prints raw X, Y, Z1 and Z2
+	  samples on the console while PENIRQ is asserted. Use with
+	  touch-raw.conf for calibration.
+
+source "Kconfig.zephyr"

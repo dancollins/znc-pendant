@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+
+# Use ESP "simple boot" (single image, no 2nd stage bootloader) so the
+# workspace doesn't need to import MCUboot.
+choice BOOTLOADER
+	default BOOTLOADER_NONE
+endchoice

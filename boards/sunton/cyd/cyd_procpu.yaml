@@ -1,0 +1,19 @@
+identifier: cyd/esp32/procpu
+name: Sunton ESP32-2432S028R (CYD) PROCPU
+type: mcu
+arch: xtensa
+toolchain:
+  - zephyr
+ram: 8192
+flash: 4096
+supported:
+  - adc
+  - dac
+  - display
+  - gpio
+  - input
+  - spi
+  - uart
+  - watchdog
+  - entropy
+  - netif:wifi

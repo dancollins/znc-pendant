@@ -1,5 +1,7 @@
-#include "ui.h"
-#include "ui_theme.h"
+#include "pages.h"
+#include "ui/fonts/font_sans_16.h"
+#include "ui/theme.h"
+#include "ui/widgets.h"
 
 enum setup_row
 {
@@ -21,7 +23,7 @@ static const char* const titles[ROW_COUNT] = {
 
 static lv_obj_t* values[ROW_COUNT];
 
-lv_obj_t* ui_setup_create(lv_obj_t* parent)
+lv_obj_t* setup_page_create(lv_obj_t* parent)
 {
     for (int i = 0; i < ROW_COUNT; i++) {
         lv_obj_t* row =
@@ -42,18 +44,18 @@ lv_obj_t* ui_setup_create(lv_obj_t* parent)
     return parent;
 }
 
-void ui_setup_update(const struct model* m)
+void setup_page_update(const struct ui_view* v)
 {
-    lv_label_set_text(
-        values[ROW_LINK],
-        m->link ? "USB (sim)" : "Not connected");
-    lv_obj_set_style_text_color(values[ROW_LINK], m->link ? C_OK : C_TX3, 0);
+    const bool link = v->machine.link;
+
+    lv_label_set_text(values[ROW_LINK], link ? "Connected" : "Not connected");
+    lv_obj_set_style_text_color(values[ROW_LINK], link ? C_OK : C_TX3, 0);
 
     lv_label_set_text(
         values[ROW_DEADMAN],
-        m->deadman ? "Held: live" : "Released: safe");
+        v->deadman ? "Held: live" : "Released: safe");
     lv_obj_set_style_text_color(
         values[ROW_DEADMAN],
-        m->deadman ? C_ACC : C_TX3,
+        v->deadman ? C_ACC : C_TX3,
         0);
 }

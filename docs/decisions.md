@@ -36,3 +36,9 @@ without discussion.
 | 28 | The protocol is bidirectional, and the host sends the pendant details of the running program. | 2026-12-20 |
 | 29 | Each frame carries the sender's full real-time state, built from live state at every send period, like a HID report. Messages are never queued, and a lost or corrupted frame is simply replaced by the next. | 2026-12-20 |
 | 30 | Wheel jogs use LinuxCNC velocity mode unchanged. LinuxCNC drops wheel distance beyond one stopping distance, which can cut short large steps; that is accepted, and the pendant does not tune `jog-accel-fraction` or limit motion itself. | 2026-12-20 |
+| 31 | The firmware is split into one folder per concern, and `main.c` sets everything up. | 2026-12-20 |
+| 32 | Modules talk through zbus. The UI is told the current state over zbus and publishes the user's actions; comms exchanges state and commands with the host over zbus. | 2026-12-20 |
+| 33 | The encoder context runs at a high enough priority not to miss steps; the UI thread publishes the encoder ticks, the dead-man and touch presses to the rest of the system. | 2026-12-20 |
+| 34 | State machines use Zephyr SMF, not hand-rolled code. | 2026-12-20 |
+| 35 | Each glyph, font and symbol in the UI has its own file. | 2026-12-20 |
+| 36 | The top bar has no link signal strength (replacing that part of decision 17); the machine state (OFFLINE, IDLE, JOG, MDI and so on) stays. | 2026-12-20 |

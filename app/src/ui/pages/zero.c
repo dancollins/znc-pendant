@@ -1,7 +1,11 @@
 #include <zephyr/sys/util.h>
 
-#include "ui.h"
-#include "ui_theme.h"
+#include "pages.h"
+#include "ui/fonts/font_sans_16.h"
+#include "ui/fonts/font_sans_20.h"
+#include "ui/symbols/swatch.h"
+#include "ui/theme.h"
+#include "ui/widgets.h"
 
 #define COLS 3
 #define LEGEND_H 24
@@ -11,27 +15,27 @@
 struct zero_action
 {
     const char* text;
-    struct cmd cmd;
+    struct request_msg request;
     bool moves;
 };
 
 static const struct zero_action actions[] = {
-    {"Zero\nX", {.type = CMD_ZERO_AXIS, .axis = AXIS_X}, false},
-    {"Zero\nY", {.type = CMD_ZERO_AXIS, .axis = AXIS_Y}, false},
-    {"Zero\nZ", {.type = CMD_ZERO_AXIS, .axis = AXIS_Z}, false},
-    {"Zero\nall", {.type = CMD_ZERO_ALL}, false},
-    {"Go\nX0 Y0", {.type = CMD_GOTO_XY0}, true},
-    {"Safe\nZ", {.type = CMD_SAFE_Z}, true},
+    {"Zero\nX", {.action = ACTION_ZERO_AXIS, .axis = AXIS_X}, false},
+    {"Zero\nY", {.action = ACTION_ZERO_AXIS, .axis = AXIS_Y}, false},
+    {"Zero\nZ", {.action = ACTION_ZERO_AXIS, .axis = AXIS_Z}, false},
+    {"Zero\nall", {.action = ACTION_ZERO_ALL}, false},
+    {"Go\nX0 Y0", {.action = ACTION_GOTO_XY0}, true},
+    {"Safe\nZ", {.action = ACTION_SAFE_Z}, true},
 };
 
 static void action_clicked(lv_event_t* e)
 {
     const struct zero_action* a = lv_event_get_user_data(e);
 
-    ui_send(&a->cmd);
+    ui_send(&a->request);
 }
 
-lv_obj_t* ui_zero_create(lv_obj_t* parent)
+lv_obj_t* zero_page_create(lv_obj_t* parent)
 {
     for (size_t i = 0; i < ARRAY_SIZE(actions); i++) {
         const int row = i / COLS;
@@ -54,17 +58,10 @@ lv_obj_t* ui_zero_create(lv_obj_t* parent)
         lv_obj_center(label);
     }
 
-    lv_obj_t* swatch = ui_box(parent, 2, UI_BODY_H - LEGEND_H + 6, 12, 12);
-    lv_obj_set_style_radius(swatch, 3, 0);
-    ui_style_outline(swatch, C_WARN, 2);
+    swatch_create(parent, 2, UI_BODY_H - LEGEND_H + 6, C_WARN);
     lv_obj_t* legend =
         ui_label(parent, &font_sans_16, C_TX2, "Amber moves the machine");
     lv_obj_set_pos(legend, 22, UI_BODY_H - LEGEND_H + 1);
 
     return parent;
-}
-
-void ui_zero_update(const struct model* m)
-{
-    ARG_UNUSED(m);
 }

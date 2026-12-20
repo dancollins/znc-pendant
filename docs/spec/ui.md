@@ -7,7 +7,7 @@ the rest here is implementation choice.
 
 ## Layout
 
-- Top bar (32 px): dead-man ring, machine state, signal bars, battery.
+- Top bar (32 px): dead-man ring, machine state, battery (hidden when there is no battery reading).
 - Page body (228x182 at 6, 38).
 - Strip (34 px) above the tabs. Toasts appear here; otherwise it is empty.
 - Tab bar (50 px): Jog, Probe, Zero, Setup.
@@ -52,7 +52,7 @@ move the machine have an amber outline, with a legend.
 
 ## Fonts
 
-Noto Sans and Noto Sans Mono variable fonts (SIL OFL 1.1, `app/fonts/OFL.txt`)
+Noto Sans and Noto Sans Mono variable fonts (SIL OFL 1.1, `app/src/ui/fonts/OFL.txt`)
 are rasterised at build time by `scripts/gen_font.py` into LVGL 4 bpp fonts,
 ASCII only:
 

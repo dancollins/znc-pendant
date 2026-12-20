@@ -5,12 +5,11 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
-#include "input.h"
-#include "ui.h"
+#include "comms/comms.h"
+#include "input/input.h"
+#include "ui/ui.h"
 
 LOG_MODULE_REGISTER(znc_pendant, LOG_LEVEL_INF);
-
-#define LOOP_MS 5
 
 void screenshots_run(void);
 
@@ -36,8 +35,9 @@ int main(void)
         return 0;
     }
 
-    ui_init();
     input_init();
+    ui_init();
+    comms_start();
     lv_timer_handler();
     display_blanking_off(display);
     backlight_on();
@@ -47,11 +47,6 @@ int main(void)
         screenshots_run();
     }
 
-    while (true) {
-        ui_update();
-        lv_timer_handler();
-        k_msleep(LOOP_MS);
-    }
-
+    ui_run();
     return 0;
 }

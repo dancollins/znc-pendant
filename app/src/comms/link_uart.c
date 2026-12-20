@@ -4,7 +4,8 @@
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/ring_buffer.h>
 
-#include "comms.h"
+#include "link.h"
+#include "wire.h"
 
 #define LINK_NODE DT_CHOSEN(znc_link_uart)
 #define RX_RING_SIZE 512

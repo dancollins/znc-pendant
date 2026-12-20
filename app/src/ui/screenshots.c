@@ -4,8 +4,8 @@
 #include <zephyr/sys/base64.h>
 #include <zephyr/sys/printk.h>
 
-#include "input.h"
-#include "model.h"
+#include "bus/bus.h"
+#include "input/input.h"
 #include "ui.h"
 
 #define CHUNK 48
@@ -13,7 +13,7 @@
 static void settle(void)
 {
     for (int i = 0; i < 4; i++) {
-        ui_update();
+        ui_step();
         lv_timer_handler();
         k_msleep(20);
     }
@@ -58,11 +58,14 @@ static void shot(const char* name)
 
 void screenshots_run(void)
 {
+    const struct power_msg power = {.battery_pct = 80};
+
+    zbus_chan_pub(&power_chan, &power, K_FOREVER);
     shot("01-jog-safe");
 
     input_set_deadman(true);
-    model_select_axis(AXIS_Z);
-    model_select_step(2);
+    ui_select_axis(AXIS_Z);
+    ui_select_step(2);
     shot("02-jog-live");
 
     input_wheel(-3);

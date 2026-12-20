@@ -29,7 +29,7 @@ west flash
 west espressif monitor
 ```
 
-Fonts are generated at build time from `app/fonts` with Pillow.
+Fonts are generated at build time from `app/src/ui/fonts` with Pillow.
 
 The normal build uses the USB serial port for the LinuxCNC link only, so
 there is no console. For logs and the simulated host, build with

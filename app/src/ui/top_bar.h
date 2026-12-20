@@ -1,0 +1,11 @@
+#ifndef ZNC_UI_TOP_BAR_H_
+#define ZNC_UI_TOP_BAR_H_
+
+#include <lvgl.h>
+
+#include "ui_internal.h"
+
+void top_bar_create(lv_obj_t* parent);
+void top_bar_update(const struct ui_view* v);
+
+#endif

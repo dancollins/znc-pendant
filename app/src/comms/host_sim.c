@@ -1,9 +1,11 @@
+#include "host_sim.h"
+
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/smf.h>
 
-#include "comms.h"
-#include "model.h"
+#include "bus/bus.h"
 
 LOG_MODULE_REGISTER(host_sim, LOG_LEVEL_INF);
 
@@ -12,19 +14,31 @@ LOG_MODULE_REGISTER(host_sim, LOG_LEVEL_INF);
 #define PROBE_MS 1500
 #define SAFE_Z_UM 25000
 
+enum sim_state
+{
+    SIM_IDLE,
+    SIM_BUSY,
+};
+
 static struct
 {
+    struct smf_ctx ctx;
     bool started;
     int32_t machine_um[AXIS_COUNT];
     int32_t offset_um[AXIS_COUNT];
     int32_t last_count;
     uint16_t handled_id;
     uint8_t result;
+    enum machine_state reported;
     enum machine_state busy_state;
+    int64_t busy_ms;
     int64_t busy_until;
+    bool busy_request;
     uint8_t seq;
     uint8_t page;
 } sim;
+
+static const struct smf_state sim_states[];
 
 static void start(const struct pendant_state* p)
 {
@@ -33,62 +47,95 @@ static void start(const struct pendant_state* p)
     sim.machine_um[AXIS_Y] = -20500;
     sim.machine_um[AXIS_Z] = 5000;
     sim.last_count = p->jog_count;
-
-    struct model* m = model_lock();
-
-    m->battery_pct = 80;
-    model_unlock(true);
+    smf_set_initial(SMF_CTX(&sim), &sim_states[SIM_IDLE]);
 }
 
 static void busy(enum machine_state state, int64_t ms)
 {
     sim.busy_state = state;
-    sim.busy_until = k_uptime_get() + ms;
+    sim.busy_ms = ms;
+    sim.busy_request = true;
 }
+
+static void idle_entry(void* obj)
+{
+    ARG_UNUSED(obj);
+    sim.reported = MACHINE_IDLE;
+}
+
+static enum smf_state_result idle_run(void* obj)
+{
+    ARG_UNUSED(obj);
+    if (sim.busy_request) {
+        smf_set_state(SMF_CTX(&sim), &sim_states[SIM_BUSY]);
+    }
+    return SMF_EVENT_HANDLED;
+}
+
+static void busy_entry(void* obj)
+{
+    ARG_UNUSED(obj);
+    sim.busy_request = false;
+    sim.reported = sim.busy_state;
+    sim.busy_until = k_uptime_get() + sim.busy_ms;
+}
+
+static enum smf_state_result busy_run(void* obj)
+{
+    ARG_UNUSED(obj);
+    if (sim.busy_request) {
+        busy_entry(obj);
+    } else if (k_uptime_get() >= sim.busy_until) {
+        smf_set_state(SMF_CTX(&sim), &sim_states[SIM_IDLE]);
+    }
+    return SMF_EVENT_HANDLED;
+}
+
+static const struct smf_state sim_states[] = {
+    [SIM_IDLE] = SMF_CREATE_STATE(idle_entry, idle_run, NULL, NULL, NULL),
+    [SIM_BUSY] = SMF_CREATE_STATE(busy_entry, busy_run, NULL, NULL, NULL),
+};
 
 static void run_action(const struct pendant_state* p)
 {
     const uint8_t axis = p->arg;
 
-    switch ((enum cmd_type)p->action) {
-        case CMD_ZERO_AXIS:
+    switch ((enum action)p->action) {
+        case ACTION_ZERO_AXIS:
             if (axis >= AXIS_COUNT) {
-                sim.result = WIRE_RESULT_REJECTED;
+                sim.result = RESULT_REJECTED;
                 return;
             }
-            LOG_INF("zero %s", model_axis_name(axis));
+            LOG_INF("zero axis %u", axis);
             sim.offset_um[axis] = sim.machine_um[axis];
             break;
-        case CMD_ZERO_ALL:
+        case ACTION_ZERO_ALL:
             LOG_INF("zero all");
             memcpy(sim.offset_um, sim.machine_um, sizeof(sim.offset_um));
             break;
-        case CMD_GOTO_XY0:
+        case ACTION_GOTO_XY0:
             LOG_INF("go X0 Y0");
             sim.machine_um[AXIS_X] = sim.offset_um[AXIS_X];
             sim.machine_um[AXIS_Y] = sim.offset_um[AXIS_Y];
             break;
-        case CMD_SAFE_Z:
+        case ACTION_SAFE_Z:
             LOG_INF("safe Z");
             sim.machine_um[AXIS_Z] = SAFE_Z_UM;
             break;
-        case CMD_LOAD_PROBE:
+        case ACTION_LOAD_PROBE:
             LOG_INF("load probe: M6 T99");
             break;
-        case CMD_PROBE:
-            LOG_INF(
-                "probe %s: %s",
-                model_probe_name(p->arg & 0x0F),
-                (p->arg >> 4) != 0 ? "zero" : "measure");
+        case ACTION_PROBE:
+            LOG_INF("probe target %u mode %u", p->arg & 0x0F, p->arg >> 4);
             busy(MACHINE_PROBE, PROBE_MS);
-            sim.result = WIRE_RESULT_DONE;
+            sim.result = RESULT_DONE;
             return;
         default:
-            sim.result = WIRE_RESULT_REJECTED;
+            sim.result = RESULT_REJECTED;
             return;
     }
     busy(MACHINE_MDI, MDI_MS);
-    sim.result = WIRE_RESULT_DONE;
+    sim.result = RESULT_DONE;
 }
 
 static void handle(const struct pendant_state* p)
@@ -98,8 +145,8 @@ static void handle(const struct pendant_state* p)
 
     sim.last_count = p->jog_count;
     if (delta != 0 && p->deadman && p->jog_page && p->axis < AXIS_COUNT &&
-        p->step < MODEL_STEP_COUNT) {
-        sim.machine_um[p->axis] += delta * model_step_um[p->step];
+        p->step < JOG_STEP_COUNT) {
+        sim.machine_um[p->axis] += delta * jog_step_um[p->step];
         busy(MACHINE_JOG, JOG_HOLD_MS);
     }
 
@@ -109,7 +156,7 @@ static void handle(const struct pendant_state* p)
     sim.handled_id = p->action_id;
     if (!p->deadman) {
         LOG_INF("request %u rejected: dead-man released", p->action_id);
-        sim.result = WIRE_RESULT_REJECTED;
+        sim.result = RESULT_REJECTED;
         return;
     }
     run_action(p);
@@ -121,11 +168,11 @@ void host_sim_exchange(const struct pendant_state* p, struct host_state* h)
         start(p);
     }
     handle(p);
+    smf_run_state(SMF_CTX(&sim));
 
     *h = (struct host_state){
         .seq = sim.seq++,
-        .state =
-            k_uptime_get() < sim.busy_until ? sim.busy_state : MACHINE_IDLE,
+        .state = (uint8_t)sim.reported,
         .action_ack = sim.handled_id,
         .action_result = sim.result,
         .feed_override = 100,

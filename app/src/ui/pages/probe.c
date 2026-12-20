@@ -1,5 +1,10 @@
-#include "ui.h"
-#include "ui_theme.h"
+#include "pages.h"
+#include "ui/fonts/font_sans_16.h"
+#include "ui/format.h"
+#include "ui/symbols/stock.h"
+#include "ui/symbols/target_mark.h"
+#include "ui/theme.h"
+#include "ui/widgets.h"
 
 #define PICK_H 112
 #define CAPTION_H 24
@@ -8,7 +13,6 @@
 #define LOAD_W 64
 #define MODE_W ((UI_BODY_W - LOAD_W - 2 * UI_GAP) / 2)
 #define CELL_W (UI_BODY_W / 3)
-#define MARK 26
 #define STOCK_X0 40
 #define STOCK_X1 188
 #define STOCK_Y0 16
@@ -26,17 +30,14 @@ static struct
 static void refresh(void)
 {
     for (int i = 0; i < PROBE_TARGET_COUNT; i++) {
-        const bool selected = i == probe.target;
-
-        ui_style_fill(probe.marks[i], selected ? C_ACC_FILL : C_S2);
-        ui_style_outline(probe.marks[i], selected ? C_WHITE : C_EDGE, 2);
+        target_mark_set(probe.marks[i], i == probe.target);
     }
 
     if (probe.target < 0) {
         lv_label_set_text(probe.caption, "Pick where to probe");
         lv_obj_set_style_text_color(probe.caption, C_TX3, 0);
     } else {
-        lv_label_set_text(probe.caption, model_probe_name(probe.target));
+        lv_label_set_text(probe.caption, format_probe_name(probe.target));
         lv_obj_set_style_text_color(probe.caption, C_TX, 0);
     }
 
@@ -56,15 +57,15 @@ static void refresh(void)
 
 static void target_clicked(lv_event_t* e)
 {
-    ui_probe_select((int)(uintptr_t)lv_event_get_user_data(e));
+    probe_page_select((int)(uintptr_t)lv_event_get_user_data(e));
 }
 
 static void load_clicked(lv_event_t* e)
 {
-    const struct cmd cmd = {.type = CMD_LOAD_PROBE};
+    const struct request_msg request = {.action = ACTION_LOAD_PROBE};
 
     ARG_UNUSED(e);
-    ui_send(&cmd);
+    ui_send(&request);
 }
 
 static void probe_clicked(lv_event_t* e)
@@ -74,13 +75,13 @@ static void probe_clicked(lv_event_t* e)
         return;
     }
 
-    const struct cmd cmd = {
-        .type = CMD_PROBE,
-        .target = probe.target,
+    const struct request_msg request = {
+        .action = ACTION_PROBE,
+        .target = (enum probe_target)probe.target,
         .mode = (enum probe_mode)(uintptr_t)lv_event_get_user_data(e),
     };
 
-    ui_send(&cmd);
+    ui_send(&request);
 }
 
 static int32_t row_y(int row)
@@ -107,16 +108,12 @@ static void create_picker(lv_obj_t* parent)
         STOCK_Y0,
         (STOCK_Y0 + STOCK_Y1) / 2,
         STOCK_Y1};
-    lv_obj_t* stock = ui_box(
+    stock_create(
         parent,
         STOCK_X0,
         STOCK_Y0,
         STOCK_X1 - STOCK_X0,
         STOCK_Y1 - STOCK_Y0);
-
-    lv_obj_set_style_radius(stock, 4, 0);
-    ui_style_fill(stock, C_S3);
-    ui_style_outline(stock, C_TX3, 2);
 
     for (int i = 0; i < PROBE_TARGET_COUNT; i++) {
         const int row = i / 3;
@@ -131,17 +128,14 @@ static void create_picker(lv_obj_t* parent)
             (void*)(uintptr_t)i);
 
         lv_obj_set_style_bg_opa(cell, LV_OPA_TRANSP, 0);
-        probe.marks[i] = ui_box(
+        probe.marks[i] = target_mark_create(
             cell,
-            mark_x[col] - col * CELL_W - MARK / 2,
-            mark_y[row] - row_y(row) - MARK / 2,
-            MARK,
-            MARK);
-        lv_obj_set_style_radius(probe.marks[i], LV_RADIUS_CIRCLE, 0);
+            mark_x[col] - col * CELL_W,
+            mark_y[row] - row_y(row));
     }
 }
 
-lv_obj_t* ui_probe_create(lv_obj_t* parent)
+lv_obj_t* probe_page_create(lv_obj_t* parent)
 {
     create_picker(parent);
 
@@ -180,12 +174,7 @@ lv_obj_t* ui_probe_create(lv_obj_t* parent)
     return parent;
 }
 
-void ui_probe_update(const struct model* m)
-{
-    ARG_UNUSED(m);
-}
-
-void ui_probe_select(int target)
+void probe_page_select(int target)
 {
     probe.target = target == probe.target ? -1 : target;
     refresh();

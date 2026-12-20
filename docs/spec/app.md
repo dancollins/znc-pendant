@@ -6,38 +6,64 @@
 
 | Context | Thread | Priority | Does |
 |---------|--------|----------|------|
-| Encoder | Zephyr input thread | 2 | Dead-man and MPG callbacks: atomic flag and detent counter. Touch filter. |
-| Comms | `comms` (`src/comms.c`) | 5 | Every 10 ms: reads the dead-man, adds detents to the running jog count, builds the pendant frame from live state, sends it and applies the newest host frame. The only code that talks to the machine. |
-| UI | `main` | 14 (lowest) | Snapshots the model, redraws with LVGL, queues commands. Never sends. |
+| Encoder | Zephyr input thread | 2 | Dead-man and MPG callbacks: atomic flag and detent counter. Touch filter. High enough priority that no detent is missed. |
+| Comms | `comms` (`src/comms`) | 5 | Every 10 ms: reads `controls_chan` and `request_chan`, builds the pendant frame, sends it, and publishes the newest host state on `machine_chan`. The only code that talks to the machine. |
+| UI | `main` (`src/ui`) | 14 (lowest) | Every 5 ms: takes the detents and dead-man from the encoder context and publishes them with the touch selections on `controls_chan`, publishes button presses on `request_chan`, and redraws when `machine_chan` or `power_chan` change. |
 
 Lower numbers are higher priority. The encoder only runs when an input
 changes, and comms does a short, fixed amount of work every 10 ms, so the UI
-gets the rest of the CPU even at the lowest priority. A slow redraw delays the
-screen, never a jog.
+gets the rest of the CPU even at the lowest priority. Detents are never lost:
+they wait in the encoder's counter until the UI thread takes them. Because the
+UI thread publishes them, a slow redraw delays a jog by up to one UI loop.
 
 ## Structure
 
-| File | Role |
-|------|------|
-| `src/main.c` | Starts the display and backlight, then runs the UI loop every 5 ms: `ui_update()`, `lv_timer_handler()`. |
-| `src/model.c`, `model.h` | Shared pendant state behind a spinlock: machine state, positions (integer µm), selected axis and step, whether jogging is enabled (Jog page shown), dead-man, link, battery. The UI redraws from a snapshot when the version counter changes. |
-| `src/comms.c`, `comms.h` | Comms thread. |
-| `src/wire.c`, `wire.h` | Frame format ([protocol](protocol.md)). |
-| `src/link_uart.c` | Interrupt-driven link UART: one transmit slot, receive ring buffer. |
-| `src/host_sim.c` | Simulated host: the host side of the same exchange, used on native_sim and in the debug build. |
-| `src/input.c` | Dead-man, MPG and touch input. |
-| `src/ui*.c` | LVGL screens. |
-| `src/screenshots.c` | native_sim only: renders each screen to the console. |
-| `src/touch_raw.c` | Raw XPT2046 sampler for calibration. |
+`src/` has one folder per concern. `main.c` starts input, the UI and comms, and
+then runs the UI loop.
+
+| Folder | Role |
+|--------|------|
+| `bus/` | zbus channels and their message types, plus shared types (axes, machine states, actions, step sizes). Knows nothing about who publishes or observes. |
+| `input/` | Dead-man, MPG and touch input (`input.c`); raw XPT2046 sampler (`touch_raw.c`). |
+| `comms/` | Comms thread (`comms.c`), frame format (`wire.c`, [protocol](protocol.md)), link UART (`link_uart.c`) and the simulated host (`host_sim.c`). |
+| `ui/` | UI loop and page switching (`ui.c`), top bar, toast, theme, widgets and text formatting. |
+| `ui/pages/` | Jog, Probe, Zero and Setup pages. |
+| `ui/symbols/` | One file per drawn symbol: battery, status ring, axis stripe, legend swatch, probe target mark, probe stock. |
+| `ui/fonts/` | Font sources and licence, `fonts.cmake`, and one header per generated font. |
+
+### Channels
+
+| Channel | Message | Published by | Read by |
+|---------|---------|--------------|---------|
+| `controls_chan` | dead-man, Jog page shown, axis, step, running detent count | UI | comms, every period |
+| `request_chan` | id, action and its axis, target and mode | UI, on a button press | comms, every period |
+| `machine_chan` | link up, machine state, positions, request ack and result, program details | comms | UI (listener) |
+| `power_chan` | battery percentage, or none | nothing yet; the screenshot run | UI (listener) |
+
+Each channel holds only its latest message, like the protocol frames: comms
+reads `controls_chan` and `request_chan` when it builds a frame rather than
+queueing changes. The UI's listener only sets a flag; the UI thread reads the
+channels on its next loop.
+
+### State machines
+
+Zephyr SMF runs every state machine:
+
+| Machine | States | File |
+|---------|--------|------|
+| Link | down, up (up while a host frame arrived in the last 100 ms) | `comms/comms.c` |
+| Page | Jog, Probe, Zero, Setup | `ui/ui.c` |
+| Toast | hidden, shown | `ui/toast.c` |
+| Simulated host | idle, busy | `comms/host_sim.c` |
 
 ## Commands and the dead-man
 
-The UI never sends. A button press calls `ui_send()`, which refuses it with a
-"Hold dead-man to send" toast if the dead-man is released, and otherwise
-latches it as the model's single pending request with a new id. A newer press
-replaces it. Comms puts the pending request in every frame until the host
-acknowledges its id. The host acts on it only if the dead-man flag is set in
-the same frame. A `rejected` or `failed` result shows as a toast.
+A button press calls `ui_send()`, which refuses it with a "Hold dead-man to
+send" toast if the dead-man is released, and otherwise publishes it on
+`request_chan` with a new id. A newer press replaces it. Comms puts the latest
+request in every frame until the host acknowledges its id. The host acts on it
+only if the dead-man flag is set in the same frame. A `rejected` or `failed`
+result for the UI's latest request shows as a toast.
 
 Jogging is state, not a command: the frame carries the running detent count,
 the selected axis and step, the dead-man and whether the Jog page is shown.
@@ -50,9 +76,8 @@ node) runs the [protocol](protocol.md) on that UART. The CYD overlay chooses
 the boot banner and the UART console so the port carries only frames. Without
 it, comms exchanges state with `host_sim.c` in-process.
 
-The link is up while a valid host frame has arrived in the last 100 ms;
-otherwise the state shows OFFLINE. Signal bars come from the share of expected
-host frames received in each 500 ms window.
+When the link goes down, comms publishes the machine state as OFFLINE, which the
+top bar shows.
 
 ## Input
 
@@ -67,11 +92,11 @@ Pendant wiring is in the app overlay `boards/cyd_procpu.overlay`, not the board:
 The input queue holds 64 events. MPG detents are added to an atomic counter
 only while the dead-man is held; detents while it is released are discarded and
 only flag the jog as blocked, which the UI shows as a toast on the Jog page.
-Each comms pass takes the whole count and, if the Jog page is shown, sends it
-as one jog of `detents x step`.
+Each UI loop takes the whole count and, if the Jog page is shown, adds it to
+the running count on `controls_chan`.
 
 Touch does not use Zephyr's LVGL pointer glue
-(`CONFIG_LV_Z_POINTER_FROM_CHOSEN_TOUCH=n`). `input.c` takes the XPT2046 input
+(`CONFIG_LV_Z_POINTER_FROM_CHOSEN_TOUCH=n`). `input/input.c` takes the XPT2046 input
 events, keeps a median of the last 5 samples of a press, and feeds an LVGL
 pointer device. This removes most of the settling error at the start of a tap.
 
@@ -79,8 +104,8 @@ pointer device. This removes most of the settling error at the start of a tap.
 
 RAM is sized with headroom rather than tightly: main (UI) stack 16 KB; comms,
 input, system workqueue and log thread 4 KB each; LVGL heap 64 KB, LVGL draw buffer
-25 % of the screen. `CONFIG_STACK_SENTINEL` is on. This uses about 152 KB of
-the 196 KB DRAM segment.
+25 % of the screen. `CONFIG_STACK_SENTINEL` is on. The CYD build uses about
+118 KB of the 192 KB DRAM segment.
 
 ## Build options
 
@@ -102,7 +127,7 @@ west build -b cyd/esp32/procpu znc-pendant/app -- -DEXTRA_CONF_FILE=debug.conf -
 ## Raw touch mode
 
 `touch-raw.conf` sets `CONFIG_APP_TOUCH_RAW=y` and disables the XPT2046 input
-driver. `src/touch_raw.c` then polls the controller every 10 ms and, while
+driver. `src/input/touch_raw.c` then polls the controller every 10 ms and, while
 PENIRQ is asserted, prints:
 
 ```
@@ -122,7 +147,7 @@ west build -b cyd/esp32/procpu znc-pendant/app -- -DEXTRA_CONF_FILE=touch-raw.co
 ## Screenshots
 
 The `native_sim/native/64` build uses a `zephyr,dummy-dc` 240x320 display with
-32-bit colour, and no SDL display or touch. `screenshots.c` steps through fixed
+32-bit colour, and no SDL display or touch. `ui/screenshots.c` steps through fixed
 states, takes `lv_snapshot_take()` of each screen as RGB888 and prints it as
 base64 between `SHOT-BEGIN <name> <w> <h>` and `SHOT-END <name>`, then exits.
 `scripts/screenshots.py` runs the executable and writes PNGs at 2x.

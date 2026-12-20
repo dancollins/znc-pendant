@@ -1,6 +1,6 @@
 # Protocol
 
-Built: firmware `src/wire.c`, `src/link_uart.c` and `src/comms.c`; host
+Built: firmware `src/comms/`; host
 component in `host/`. Agreed points are decisions 26 to 29 in
 [decisions.md](../decisions.md); field layouts, periods and rates below are
 implementation choices.

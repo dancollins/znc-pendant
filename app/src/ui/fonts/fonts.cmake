@@ -15,6 +15,8 @@ function(znc_font name file size weight)
   target_sources(app PRIVATE ${out})
 endfunction()
 
+znc_font(font_sans_14 NotoSans-wght.ttf 14 600)
 znc_font(font_sans_16 NotoSans-wght.ttf 16 600)
 znc_font(font_sans_20 NotoSans-wght.ttf 20 700)
+znc_font(font_mono_14 NotoSansMono-wght.ttf 14 600)
 znc_font(font_mono_28 NotoSansMono-wght.ttf 28 600)

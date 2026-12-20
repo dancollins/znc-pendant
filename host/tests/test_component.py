@@ -1,3 +1,5 @@
+import struct
+
 import pytest
 
 from znc_pendant_host.commands import probe_arg
@@ -6,6 +8,7 @@ from znc_pendant_host.emulator import PendantEmulator
 from znc_pendant_host.protocol import (
     LINK_TIMEOUT_S,
     Action,
+    Page,
     Result,
     State,
     wrap_s32,
@@ -212,3 +215,46 @@ def test_slow_pages_rotate(rig):
     assert pages[0] == b"sim.ngc"
     assert pages[2] == b"G54"
     assert pages[1].startswith(b"G1 X")
+
+
+def test_probe_page_sends_settings(rig):
+    pendant = rig[2]
+    pages = {}
+    for _ in range(10):
+        run(rig, 0.02)
+        pages[pendant.host.page] = pendant.host.page_data
+    assert struct.unpack_from("<4H", pages[Page.PROBE]) == (500, 500, 500, 1000)
+
+
+def test_read_probe_settings_from_ini():
+    from znc_pendant_host.linuxcnc_backend import read_probe_settings
+
+    class Ini:
+        def find(self, section, name):
+            return {"DEPTH": "3", "MAX_SEEK": "10", "TOLERANCE": "x"}.get(name)
+
+    s = read_probe_settings(Ini())
+    assert (s.along_mm, s.depth_mm, s.step_out_mm, s.max_seek_mm) == (5.0, 3.0, 0.0, 10.0)
+
+
+def test_jog_stops_at_soft_limit_and_reports_it(rig):
+    comp, pendant, machine = rig[1], rig[2], rig[3]
+    pendant.state.deadman = True
+    pendant.state.jog_page = True
+    pendant.state.axis = 2
+    pendant.state.step = 2
+    run(rig, 0.05)
+    for _ in range(80):
+        pendant.state.jog_count += 1
+        run(rig, 0.05)
+    run(rig, 0.2)
+    assert machine._machine_mm[2] == pytest.approx(0.001)
+    assert pendant.host.limits == 1 << 5
+
+
+def test_mdi_beyond_soft_limit_fails(rig):
+    machine = rig[3]
+    machine._offset_mm[0] = 50.0
+    machine.mdi(7, "G0 X0 Y0")
+    assert machine.result(7) == Result.FAILED
+    assert machine._machine_mm[0] == pytest.approx(-180.0)

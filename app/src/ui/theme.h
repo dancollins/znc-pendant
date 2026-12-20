@@ -35,7 +35,7 @@
 #define UI_BODY_X UI_PAD
 #define UI_BODY_Y (UI_BAR_H + UI_PAD)
 #define UI_BODY_W (UI_W - 2 * UI_PAD)
-#define UI_STRIP_H 34
+#define UI_STRIP_H 28
 #define UI_STRIP_Y (UI_TAB_Y - UI_GAP - UI_STRIP_H)
 #define UI_BODY_H (UI_STRIP_Y - UI_GAP - UI_BODY_Y)
 

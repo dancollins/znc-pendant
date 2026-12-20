@@ -53,12 +53,13 @@ class Page(IntEnum):
     FILE = 0
     LINE_TEXT = 1
     WORK_OFFSET = 2
+    PROBE = 3
 
 
 PAGE_COUNT = len(Page)
 
 PENDANT_FMT = struct.Struct("<BBBBBiHBB")
-HOST_FMT = struct.Struct("<BBB3iHBIIHHHHHIB32s")
+HOST_FMT = struct.Struct("<BBB3iHBIIHHHHHIBB32s")
 
 
 def crc16(data: bytes, crc: int = 0xFFFF) -> int:
@@ -173,6 +174,7 @@ class HostFrame:
     feed: int = 0
     tool: int = 0
     run_time: int = 0
+    limits: int = 0
     page: int = 0
     page_data: bytes = b""
 
@@ -192,6 +194,7 @@ class HostFrame:
             clamp_u16(self.feed),
             clamp_u16(self.tool),
             self.run_time & 0xFFFFFFFF,
+            self.limits & 0xFF,
             self.page,
             self.page_data[:PAGE_SIZE].ljust(PAGE_SIZE, b"\x00"),
         )
@@ -213,8 +216,9 @@ class HostFrame:
             feed=v[13],
             tool=v[14],
             run_time=v[15],
-            page=v[16],
-            page_data=v[17],
+            limits=v[16],
+            page=v[17],
+            page_data=v[18],
         )
 
 

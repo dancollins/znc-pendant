@@ -83,7 +83,7 @@ restarted pendant does not repeat ids the host has already handled.
 
 ## Host to pendant
 
-Every 20 ms. Little-endian, 73 bytes.
+Every 20 ms. Little-endian, 74 bytes.
 
 | Field | Type | Meaning |
 |-------|------|---------|
@@ -101,14 +101,26 @@ Every 20 ms. Little-endian, 73 bytes.
 | feed | u16 | Feed rate, mm/min |
 | tool | u16 | Tool number |
 | run_time | u32 | Elapsed program time, s |
+| limits | u8 | Axis at a soft limit: bit 2n at min, bit 2n+1 at max, for X, Y, Z |
 | page | u8 | Index of the slow page below |
 | page_data | 32 x u8 | Slow page contents |
 
 ### Slow pages
 
 Longer, rarely changing data rotates through `page_data`, one page per frame,
-so the frame size stays fixed: program file name, current line text, active
-work offset. A full refresh takes a few frames.
+so the frame size stays fixed. A full refresh takes a few frames.
+
+| Page | Contents |
+|------|----------|
+| 0 | Program file name (text) |
+| 1 | Current line text |
+| 2 | Active work offset, for example `G54` |
+| 3 | Probe distances: four u16 in hundredths of a mm (along, depth, step-out, max seek) |
+
+The host reads the probe distances once from the LinuxCNC INI: `[PROBE]DEPTH`,
+`[PROBE]MAX_SEEK`, `[PROBE]TOLERANCE` (how far the face routines step out),
+and optionally `[PROBE]ALONG` (default 5 mm, the `probe_corner` default). A missing value is sent as 0,
+which the pendant shows as `-- mm`.
 
 ## LinuxCNC side
 
@@ -122,7 +134,7 @@ work offset. A full refresh takes a few frames.
 | `transport.py` | Serial port that never queues: writes are skipped while more than 64 bytes are waiting. |
 | `machine.py` | Interface the component drives. |
 | `linuxcnc_backend.py` | HAL pins and the `linuxcnc` status and command API. |
-| `sim_backend.py` | Simulated machine for testing without LinuxCNC. |
+| `sim_backend.py` | Simulated machine for testing without LinuxCNC, using the PrintNC's INI values: per-axis top speed and acceleration, soft limits, and probe distances. MDI moves beyond the soft limits fail. |
 | `commands.py` | MDI text for each request; override with `--command ACTION=TEXT`. |
 | `emulator.py` | Python pendant used by the tests. |
 

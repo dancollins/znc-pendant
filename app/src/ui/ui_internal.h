@@ -6,6 +6,13 @@
 
 #include "bus/bus.h"
 
+enum ui_message_kind
+{
+    UI_MESSAGE_HOLD,
+    UI_MESSAGE_WARN,
+    UI_MESSAGE_ALARM,
+};
+
 struct ui_view
 {
     struct machine_msg machine;
@@ -16,6 +23,6 @@ struct ui_view
 };
 
 void ui_send(const struct request_msg* request);
-void ui_toast(const char* text);
+void ui_message(const char* text, enum ui_message_kind kind);
 
 #endif

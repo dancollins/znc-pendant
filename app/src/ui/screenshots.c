@@ -81,14 +81,23 @@ void screenshots_run(void)
     shot("05-probe");
 
     ui_probe_select(PROBE_FRONT_LEFT);
-    shot("06-probe-selected");
+    shot("06-probe-corner");
+
+    ui_probe_select(PROBE_TOP);
+    shot("07-probe-top");
+
+    ui_probe_select(PROBE_LEFT);
+    shot("08-probe-edge");
 
     input_set_deadman(true);
+    ui_probe_select(PROBE_BACK_RIGHT);
+    shot("09-probe-live");
+
     ui_show_page(UI_PAGE_ZERO);
-    shot("07-zero");
+    shot("10-zero");
 
     ui_show_page(UI_PAGE_SETUP);
-    shot("08-setup");
+    shot("11-setup");
 
     nsi_exit(0);
 }

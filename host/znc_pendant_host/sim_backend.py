@@ -4,15 +4,35 @@ import logging
 import time
 from typing import Callable, Dict, Optional
 
-from .machine import Machine, Status
+from .machine import Machine, ProbeSettings, Status
 from .protocol import Result, State
 
 log = logging.getLogger("znc_pendant.sim")
 
-MAX_VEL_MM_S = 66.0
-VEL_MODE_HORIZON_S = 0.05
-SAFE_Z_MM = 25.0
+AXIS_MAX_VEL_MM_S = (133.3, 83.3, 83.3)
+AXIS_MAX_ACCEL_MM_S2 = (1000.0, 1000.0, 1000.0)
+AXIS_LIMITS_MM = ((-356.0, 0.0), (-596.0, 0.0), (-200.0, 0.001))
+LIMIT_EPS_MM = 0.001
+START_MACHINE_MM = (-180.0, -300.0, -50.0)
+START_WORK_MM = (123.456, -20.5, 5.0)
 PROGRAM_LINES = 1200
+JOG_SHOW_S = 0.3
+SIM_PROBE = ProbeSettings(along_mm=5.0, depth_mm=5.0, step_out_mm=5.0, max_seek_mm=10.0)
+
+
+def stop_distance_mm(axis: int) -> float:
+    v = AXIS_MAX_VEL_MM_S[axis]
+    return v * v / (2.0 * AXIS_MAX_ACCEL_MM_S2[axis])
+
+
+def limit_bits(machine_mm) -> int:
+    bits = 0
+    for axis, (lo, hi) in enumerate(AXIS_LIMITS_MM):
+        if machine_mm[axis] <= lo + LIMIT_EPS_MM:
+            bits |= 1 << (2 * axis)
+        if machine_mm[axis] >= hi - LIMIT_EPS_MM:
+            bits |= 1 << (2 * axis + 1)
+    return bits
 
 
 class SimMachine(Machine):
@@ -23,11 +43,12 @@ class SimMachine(Machine):
     ) -> None:
         self._clock = clock
         self._last = clock()
-        self._machine_mm = [123.456, -20.5, 5.0]
-        self._offset_mm = [0.0, 0.0, 0.0]
+        self._machine_mm = list(START_MACHINE_MM)
+        self._offset_mm = [m - w for m, w in zip(START_MACHINE_MM, START_WORK_MM)]
         self._pending_mm = [0.0, 0.0, 0.0]
         self._counts: Optional[int] = None
         self._busy_until = 0.0
+        self._last_move = float("-inf")
         self._busy_state = State.IDLE
         self._results: Dict[int, Result] = {}
         self._program = program
@@ -41,9 +62,12 @@ class SimMachine(Machine):
         self._advance()
         if self._counts is not None and enabled and 0 <= axis < 3:
             delta = counts - self._counts
-            horizon = MAX_VEL_MM_S * VEL_MODE_HORIZON_S
+            horizon = stop_distance_mm(axis)
             pending = self._pending_mm[axis] + delta * scale_mm
-            self._pending_mm[axis] = max(-horizon, min(horizon, pending))
+            pending = max(-horizon, min(horizon, pending))
+            lo, hi = AXIS_LIMITS_MM[axis]
+            target = min(hi, max(lo, self._machine_mm[axis] + pending))
+            self._pending_mm[axis] = target - self._machine_mm[axis]
         if not enabled:
             self._pending_mm = [0.0, 0.0, 0.0]
         self._counts = counts
@@ -59,18 +83,24 @@ class SimMachine(Machine):
         log.info("mdi %d: %s", request_id, text)
         self.mdi_log.append(text)
         words = text.upper().split()
+        self._busy_state = State.PROBE if "probe" in text else State.MDI
+        self._busy_until = self._clock() + (1.5 if self._busy_state == State.PROBE else 0.3)
+        target = list(self._machine_mm)
         if words[:3] == ["G10", "L20", "P0"]:
             for word in words[3:]:
                 axis = "XYZ".find(word[0])
                 if axis >= 0:
                     self._offset_mm[axis] = self._machine_mm[axis] - float(word[1:])
         elif words == ["G0", "X0", "Y0"]:
-            self._machine_mm[0] = self._offset_mm[0]
-            self._machine_mm[1] = self._offset_mm[1]
+            target[0] = self._offset_mm[0]
+            target[1] = self._offset_mm[1]
         elif words == ["G53", "G0", "Z0"]:
-            self._machine_mm[2] = SAFE_Z_MM
-        self._busy_state = State.PROBE if "probe" in text else State.MDI
-        self._busy_until = self._clock() + (1.5 if self._busy_state == State.PROBE else 0.3)
+            target[2] = 0.0
+        if not all(lo <= p <= hi for p, (lo, hi) in zip(target, AXIS_LIMITS_MM)):
+            log.info("mdi %d: beyond the soft limits", request_id)
+            self._results[request_id] = Result.FAILED
+            return
+        self._machine_mm = target
         self._results[request_id] = Result.DONE
 
     def result(self, request_id: int) -> Result:
@@ -80,6 +110,9 @@ class SimMachine(Machine):
         self._advance()
         now = self._clock()
         moving = any(abs(p) > 1e-9 for p in self._pending_mm)
+        if moving:
+            self._last_move = now
+        moving = now - self._last_move < JOG_SHOW_S
         if now < self._busy_until:
             state = self._busy_state
         elif moving:
@@ -102,14 +135,16 @@ class SimMachine(Machine):
             file="sim.ngc" if self._program else "",
             line_text=f"G1 X{line % 50} Y{line % 30} F800" if self._program else "",
             work_offset="G54",
+            probe=SIM_PROBE,
+            limits=limit_bits(self._machine_mm),
         )
 
     def _advance(self) -> None:
         now = self._clock()
         dt = max(0.0, now - self._last)
         self._last = now
-        step = MAX_VEL_MM_S * dt
         for axis in range(3):
+            step = AXIS_MAX_VEL_MM_S[axis] * dt
             pending = self._pending_mm[axis]
             move = max(-step, min(step, pending))
             self._machine_mm[axis] += move

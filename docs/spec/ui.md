@@ -3,37 +3,54 @@
 LVGL 9, portrait 240x320. Agreed points are in [decisions.md](../decisions.md);
 the rest here is implementation choice.
 
-![Jog](../screenshots/02-jog-live.png)
+![Jog](../screenshots/02-jog-live.png) ![Probe](../screenshots/06-probe-corner.png)
 
 ## Layout
 
-- Top bar (32 px): dead-man ring, machine state, battery (hidden when there is no battery reading).
-- Page body (228x182 at 6, 38).
-- Strip (34 px) above the tabs. Toasts appear here; otherwise it is empty.
+- Top bar (32 px): battery on the left (hidden when there is no battery
+  reading), machine state centred, tool badge on the right.
+- Page body (228x190 at 6, 38).
+- Strip (28 px) above the tabs: the loaded file name on the Jog page, a mini
+  DRO on every other page.
 - Tab bar (50 px): Jog, Probe, Zero, Setup.
 
-The dead-man ring is filled blue while held and an outline in the state colour
-when released. State text is coloured by state. Battery fill is green, red at
-20 % or less.
+Released, the top bar is dark with the state text coloured by state. Held,
+the bar fills with the state's colour: blue for IDLE, green for JOG and RUN,
+amber for MDI, PROBE and HOLD, red for ALARM. The tool badge shows the tool in
+the spindle (`T99` after Load probe), amber on dark amber, and is hidden for
+tool 0.
 
-A toast (amber on dark amber, 1.5 s) appears in the strip, for example when a
-command is blocked by the dead-man.
+Messages replace the state in the top bar for 1.5 s, at the same bar height;
+text too wide for 20 px drops to 16 px. `HOLD BUTTON`, `BUSY` and
+`PICK A TARGET` are amber; `REJECTED` and `FAILED` are red. `HOLD BUTTON`
+shows when a command is pressed or the wheel turned without the dead-man, and
+clears as soon as the dead-man is pressed. `X+ LIMIT` (and so on for each axis and
+direction, amber) shows when a jog reaches a soft limit, and again, at most once
+a second, while the wheel keeps pushing into it.
+
+The mini DRO shows X, Y and Z in monospace, truncated (not rounded) to two
+decimals.
 
 ## Pages
 
 **Jog.** Three DRO rows (X, Y, Z) with a coloured axis stripe, and a column of
 three step chips (0.01, 0.1, 1 mm). Tapping a row selects the axis; tapping a
-chip selects the step. The selected row has white text; it is solid blue while
-the dead-man is held, and outlined blue on dark blue when it is not.
+chip selects the step. The selected row has white text and is outlined blue on
+dark blue; the dead-man does not change it.
 
-**Probe.** A top view of the stock with nine targets: four corners, four edge
-midpoints and the centre (top face). Back is the top of the screen. Tapping a
-target selects it and names it below; tapping it again clears it. Below that:
-Load probe (`M6 T99`), Measure and Zero. Measure and Zero are greyed until a
-target is selected.
+**Probe.** A 3D view of the stock with nine targets on its top face: four
+corners, four edge midpoints and the centre (top face). A tap selects the
+nearest target; tapping it again clears it. The selected target shows the
+probe's moves, enlarged and not to scale: blue dashes from the start point
+outside the stock and down to depth, then a solid amber line ending in an amber
+dot where the probe touches. Corners touch both faces. A key above the view
+gives the distances from the host: the XY move (along for corners, step-out
+for edges) and the depth, or the maximum search travel (`< 10 mm`) for the top
+face. Below: Load probe (`M6 T99`), Measure and Zero. Measure and Zero are
+greyed until a target is selected.
 
-**Zero.** Zero X, Zero Y, Zero Z, Zero all, Go X0 Y0, Safe Z. Buttons that
-move the machine have an amber outline, with a legend.
+**Zero.** Zero X, Zero Y, Zero Z, Zero all, Go X0 Y0, Safe Z, all alike: every
+command needs the dead-man.
 
 **Setup.** Read-only rows: link, dead-man, units, firmware.
 
@@ -45,10 +62,10 @@ move the machine have an amber outline, with a legend.
 | S2 / S4 | `#191a1d` / `#26282c` | surfaces / outlines |
 | TX / TX2 / TX3 | `#ececee` / `#a3a6ad` / `#8d9098` | text |
 | ACC / ACC_FILL / ACC_BG | `#5b93ff` / `#2b66e0` / `#1e2f54` | selection |
-| OK | `#3ecf8e` | idle, link, battery |
-| WARN / WARN_BG | `#f2b441` / `#493c25` | moves the machine, toast |
-| ALARM | `#ff6166` | alarm, low battery |
-| X / Y / Z | `#ff6b6b` / `#4cd28a` / `#6aa8ff` | axis stripes |
+| OK | `#3ecf8e` | jog and run, link, battery |
+| WARN / WARN_BG | `#f2b441` / `#493c25` | tool badge, warnings, probe touch |
+| ALARM | `#ff6166` | alarm, rejected or failed command, low battery |
+| X / Y / Z | `#ff6b6b` / `#4cd28a` / `#6aa8ff` | axis stripes, mini DRO, probe key |
 
 ## Fonts
 
@@ -58,6 +75,8 @@ ASCII only:
 
 | Font | Face | Size | Weight |
 |------|------|------|--------|
+| `font_sans_14` | Noto Sans | 14 | 600 |
 | `font_sans_16` | Noto Sans | 16 | 600 |
 | `font_sans_20` | Noto Sans | 20 | 700 |
+| `font_mono_14` | Noto Sans Mono | 14 | 600 |
 | `font_mono_28` | Noto Sans Mono | 28 | 600 |

@@ -4,6 +4,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/smf.h>
+#include <zephyr/sys/byteorder.h>
 
 #include "bus/bus.h"
 #include "host_sim.h"
@@ -125,12 +126,20 @@ static void apply_host(const struct host_state* h)
     m->feed = h->feed;
     m->tool = h->tool;
     m->run_time = h->run_time;
+    m->limits = h->limits;
     if (h->page == WIRE_PAGE_FILE) {
         copy_page(m->file, h->page_data);
     } else if (h->page == WIRE_PAGE_LINE_TEXT) {
         copy_page(m->line_text, h->page_data);
     } else if (h->page == WIRE_PAGE_WORK_OFFSET) {
         copy_page(m->work_offset, h->page_data);
+    } else if (h->page == WIRE_PAGE_PROBE) {
+        m->probe = (struct probe_settings){
+            .along_cmm = sys_get_le16(&h->page_data[0]),
+            .depth_cmm = sys_get_le16(&h->page_data[2]),
+            .step_out_cmm = sys_get_le16(&h->page_data[4]),
+            .max_seek_cmm = sys_get_le16(&h->page_data[6]),
+        };
     }
 }
 

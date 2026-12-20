@@ -42,3 +42,17 @@ without discussion.
 | 34 | State machines use Zephyr SMF, not hand-rolled code. | 2026-12-20 |
 | 35 | Each glyph, font and symbol in the UI has its own file. | 2026-12-20 |
 | 36 | The top bar has no link signal strength (replacing that part of decision 17); the machine state (OFFLINE, IDLE, JOG, MDI and so on) stays. | 2026-12-20 |
+| 37 | The top bar centres the machine state with no status ring, and its background turns blue while the dead-man is held. | 2026-12-20 |
+| 38 | Messages such as `HOLD BUTTON` and `REJECTED` appear in the top bar, replacing toasts; the bar keeps its height and the text shrinks to fit. | 2026-12-20 |
+| 39 | The tool in the spindle shows as a badge at the right of the top bar on every page, so Load probe can be confirmed. | 2026-12-20 |
+| 40 | Pages other than Jog show a one-line mini DRO above the tabs, truncated (not rounded) to two decimals; the Jog page shows the loaded file name there instead. | 2026-12-20 |
+| 41 | No RUN, HOLD or STOP buttons, to avoid mis-presses. | 2026-12-20 |
+| 42 | No file picker for now. Files would come from the LinuxCNC machine, never from storage on the pendant. | 2026-12-20 |
+| 43 | Every command needs the dead-man, including zeroing, so the Zero page has no amber outlines or legend. | 2026-12-20 |
+| 44 | The Probe page shows a small 3D view of the stock and the selected probe's moves, with a key for the XY and Z distances, instead of naming the target or listing settings. | 2026-12-20 |
+| 45 | Probe targets are X left and right, Y front and back, the top face (Z), and the 4 outside corners, which probe X and Y in one routine. Inside corners, boss, hole, web, slot and angle come later. | 2026-12-20 |
+| 46 | The probe distances come from the LinuxCNC INI over the protocol; the pendant has no probe settings of its own. | 2026-12-20 |
+| 47 | While the dead-man is held, the top bar fills with the colour of the machine state (replacing the always-blue bar in decision 37); `HOLD BUTTON` clears as soon as the dead-man is pressed. | 2026-12-20 |
+| 48 | The Jog DRO rows do not change with the dead-man; only the selection is shown. | 2026-12-20 |
+| 49 | The host frame reports which axes are at a soft limit, and the top bar says so (for example `X+ LIMIT`) when a jog reaches or pushes into one. | 2026-12-20 |
+| 50 | The simulated machine uses the PrintNC's INI values (speeds, accelerations, soft limits, probe distances). | 2026-12-20 |

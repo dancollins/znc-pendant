@@ -92,11 +92,7 @@ void jog_page_update(const struct ui_view* v)
         lv_obj_set_style_text_color(jog.letters[i], text, 0);
         lv_obj_set_style_text_color(jog.values[i], text, 0);
 
-        if (selected && v->deadman) {
-            ui_style_fill(jog.rows[i], C_ACC_FILL);
-            ui_style_outline(jog.rows[i], C_ACC_FILL, 2);
-            axis_stripe_set(jog.stripes[i], C_WHITE);
-        } else if (selected) {
+        if (selected) {
             ui_style_fill(jog.rows[i], C_ACC_BG);
             ui_style_outline(jog.rows[i], C_ACC, 2);
             axis_stripe_set(jog.stripes[i], axis_color(i));

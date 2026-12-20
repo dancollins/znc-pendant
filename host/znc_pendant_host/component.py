@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import struct
 import time
 from typing import Callable, Dict, Optional
 
@@ -155,8 +156,9 @@ class Component:
             feed=status.feed,
             tool=status.tool,
             run_time=status.run_time,
+            limits=status.limits,
             page=self._page,
-            page_data=page_text(status, self._page).encode("utf-8", "replace"),
+            page_data=page_bytes(status, self._page),
         )
         if self._transport.write_if_free(frame(out.pack())):
             self.frames_out += 1
@@ -174,6 +176,18 @@ def page_text(status: Status, page: int) -> str:
     if page == Page.WORK_OFFSET:
         return status.work_offset
     return ""
+
+
+def page_bytes(status: Status, page: int) -> bytes:
+    if page == Page.PROBE:
+        p = status.probe
+        values = (p.along_mm, p.depth_mm, p.step_out_mm, p.max_seek_mm)
+        return struct.pack("<4H", *(to_cmm(v) for v in values))
+    return page_text(status, page).encode("utf-8", "replace")
+
+
+def to_cmm(mm: float) -> int:
+    return max(0, min(0xFFFF, int(round(mm * 100))))
 
 
 def next_deadline(previous: Optional[float], now: float, period: float) -> float:

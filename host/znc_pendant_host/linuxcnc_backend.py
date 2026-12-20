@@ -6,8 +6,11 @@ import threading
 import time
 from typing import Dict, List, Optional
 
-from .machine import Machine, Status
+from .machine import Machine, ProbeSettings, Status
 from .protocol import Result, State, wrap_s32
+
+DEFAULT_ALONG_MM = 5.0
+LIMIT_EPS_MM = 0.001
 
 log = logging.getLogger("znc_pendant.linuxcnc")
 
@@ -42,6 +45,7 @@ class LinuxCNCMachine(Machine):
         self._lock = threading.Lock()
         self._worker: Optional[threading.Thread] = None
         self._file = ""
+        self._probe: Optional[ProbeSettings] = None
         self._lines: List[str] = []
         self._run_start: Optional[float] = None
         self._run_time = 0.0
@@ -142,7 +146,14 @@ class LinuxCNCMachine(Machine):
             file=s.file,
             line_text=self._lines[line - 1] if 0 < line <= len(self._lines) else "",
             work_offset=work_offset_name(s.g5x_index),
+            probe=self._probe_settings(s.ini_filename),
+            limits=limit_bits(s),
         )
+
+    def _probe_settings(self, ini_path: str) -> ProbeSettings:
+        if self._probe is None:
+            self._probe = read_probe_settings(self._lc.ini(ini_path))
+        return self._probe
 
     def _state(self, s) -> State:
         lc = self._lc
@@ -191,6 +202,35 @@ def work_position(s) -> List[float]:
     return [pos[i] - s.g92_offset[i] for i in range(3)]
 
 
+def limit_bits(s) -> int:
+    bits = 0
+    for i in range(3):
+        axis = s.axis[i]
+        pos = s.actual_position[i]
+        if pos <= axis["min_position_limit"] + LIMIT_EPS_MM:
+            bits |= 1 << (2 * i)
+        if pos >= axis["max_position_limit"] - LIMIT_EPS_MM:
+            bits |= 1 << (2 * i + 1)
+    return bits
+
+
 def work_offset_name(index: int) -> str:
     names = ["G53", "G54", "G55", "G56", "G57", "G58", "G59", "G59.1", "G59.2", "G59.3"]
     return names[index] if 0 <= index < len(names) else ""
+
+
+def read_probe_settings(ini) -> ProbeSettings:
+    def get(name: str, default: float) -> float:
+        value = ini.find("PROBE", name)
+        try:
+            return float(value) if value is not None else default
+        except ValueError:
+            log.warning("[PROBE]%s is not a number: %r", name, value)
+            return default
+
+    return ProbeSettings(
+        along_mm=get("ALONG", DEFAULT_ALONG_MM),
+        depth_mm=get("DEPTH", 0.0),
+        step_out_mm=get("TOLERANCE", 0.0),
+        max_seek_mm=get("MAX_SEEK", 0.0),
+    )

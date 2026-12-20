@@ -8,6 +8,14 @@ from .protocol import Result, State
 
 
 @dataclass
+class ProbeSettings:
+    along_mm: float = 0.0
+    depth_mm: float = 0.0
+    step_out_mm: float = 0.0
+    max_seek_mm: float = 0.0
+
+
+@dataclass
 class Status:
     state: State = State.OFFLINE
     pos_mm: List[float] = field(default_factory=lambda: [0.0, 0.0, 0.0])
@@ -19,9 +27,11 @@ class Status:
     feed: int = 0
     tool: int = 0
     run_time: int = 0
+    limits: int = 0
     file: str = ""
     line_text: str = ""
     work_offset: str = ""
+    probe: ProbeSettings = field(default_factory=ProbeSettings)
 
 
 class Machine(ABC):

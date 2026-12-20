@@ -4,6 +4,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/smf.h>
+#include <zephyr/sys/byteorder.h>
 
 #include "bus/bus.h"
 
@@ -13,6 +14,8 @@ LOG_MODULE_REGISTER(host_sim, LOG_LEVEL_INF);
 #define MDI_MS 300
 #define PROBE_MS 1500
 #define SAFE_Z_UM 25000
+#define PROBE_TOOL 99
+#define SIM_FILE "bracket-v3.ngc"
 
 enum sim_state
 {
@@ -28,6 +31,7 @@ static struct
     int32_t offset_um[AXIS_COUNT];
     int32_t last_count;
     uint16_t handled_id;
+    uint16_t tool;
     uint8_t result;
     enum machine_state reported;
     enum machine_state busy_state;
@@ -47,6 +51,7 @@ static void start(const struct pendant_state* p)
     sim.machine_um[AXIS_Y] = -20500;
     sim.machine_um[AXIS_Z] = 5000;
     sim.last_count = p->jog_count;
+    sim.tool = 1;
     smf_set_initial(SMF_CTX(&sim), &sim_states[SIM_IDLE]);
 }
 
@@ -124,6 +129,7 @@ static void run_action(const struct pendant_state* p)
             break;
         case ACTION_LOAD_PROBE:
             LOG_INF("load probe: M6 T99");
+            sim.tool = PROBE_TOOL;
             break;
         case ACTION_PROBE:
             LOG_INF("probe target %u mode %u", p->arg & 0x0F, p->arg >> 4);
@@ -177,14 +183,21 @@ void host_sim_exchange(const struct pendant_state* p, struct host_state* h)
         .action_result = sim.result,
         .feed_override = 100,
         .spindle_override = 100,
-        .tool = 1,
+        .tool = sim.tool,
         .page = sim.page,
     };
     for (int i = 0; i < AXIS_COUNT; i++) {
         h->pos_um[i] = sim.machine_um[i] - sim.offset_um[i];
     }
-    if (sim.page == WIRE_PAGE_WORK_OFFSET) {
+    if (sim.page == WIRE_PAGE_FILE) {
+        memcpy(h->page_data, SIM_FILE, sizeof(SIM_FILE) - 1);
+    } else if (sim.page == WIRE_PAGE_WORK_OFFSET) {
         memcpy(h->page_data, "G54", 3);
+    } else if (sim.page == WIRE_PAGE_PROBE) {
+        sys_put_le16(500, &h->page_data[0]);
+        sys_put_le16(300, &h->page_data[2]);
+        sys_put_le16(200, &h->page_data[4]);
+        sys_put_le16(1000, &h->page_data[6]);
     }
     sim.page = (sim.page + 1) % WIRE_PAGE_COUNT;
 }

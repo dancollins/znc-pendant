@@ -7,5 +7,7 @@
 
 void top_bar_create(lv_obj_t* parent);
 void top_bar_update(const struct ui_view* v);
+void top_bar_message(const char* text, enum ui_message_kind kind);
+void top_bar_step(void);
 
 #endif

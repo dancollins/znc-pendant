@@ -26,9 +26,9 @@ then runs the UI loop.
 | `bus/` | zbus channels and their message types, plus shared types (axes, machine states, actions, step sizes). Knows nothing about who publishes or observes. |
 | `input/` | Dead-man, MPG and touch input (`input.c`); raw XPT2046 sampler (`touch_raw.c`). |
 | `comms/` | Comms thread (`comms.c`), frame format (`wire.c`, [protocol](protocol.md)), link UART (`link_uart.c`) and the simulated host (`host_sim.c`). |
-| `ui/` | UI loop and page switching (`ui.c`), top bar, toast, theme, widgets and text formatting. |
+| `ui/` | UI loop and page switching (`ui.c`), top bar with messages, strip (file name or mini DRO), theme, widgets and text formatting. |
 | `ui/pages/` | Jog, Probe, Zero and Setup pages. |
-| `ui/symbols/` | One file per drawn symbol: battery, status ring, axis stripe, legend swatch, probe target mark, probe stock. |
+| `ui/symbols/` | One file per drawn symbol: battery, axis stripe, probe key arrows, the 3D probe view, and the line, arrow and dot helpers they draw with. |
 | `ui/fonts/` | Font sources and licence, `fonts.cmake`, and one header per generated font. |
 
 ### Channels
@@ -53,17 +53,17 @@ Zephyr SMF runs every state machine:
 |---------|--------|------|
 | Link | down, up (up while a host frame arrived in the last 100 ms) | `comms/comms.c` |
 | Page | Jog, Probe, Zero, Setup | `ui/ui.c` |
-| Toast | hidden, shown | `ui/toast.c` |
+| Top bar | state, message | `ui/top_bar.c` |
 | Simulated host | idle, busy | `comms/host_sim.c` |
 
 ## Commands and the dead-man
 
-A button press calls `ui_send()`, which refuses it with a "Hold dead-man to
-send" toast if the dead-man is released, and otherwise publishes it on
+A button press calls `ui_send()`, which refuses it with `HOLD BUTTON` in the
+top bar if the dead-man is released, and otherwise publishes it on
 `request_chan` with a new id. A newer press replaces it. Comms puts the latest
 request in every frame until the host acknowledges its id. The host acts on it
 only if the dead-man flag is set in the same frame. A `rejected` or `failed`
-result for the UI's latest request shows as a toast.
+result for the UI's latest request shows in the top bar.
 
 Jogging is state, not a command: the frame carries the running detent count,
 the selected axis and step, the dead-man and whether the Jog page is shown.
@@ -91,7 +91,8 @@ Pendant wiring is in the app overlay `boards/cyd_procpu.overlay`, not the board:
 
 The input queue holds 64 events. MPG detents are added to an atomic counter
 only while the dead-man is held; detents while it is released are discarded and
-only flag the jog as blocked, which the UI shows as a toast on the Jog page.
+only flag the jog as blocked, which the UI shows as `HOLD BUTTON` on the Jog
+page.
 Each UI loop takes the whole count and, if the Jog page is shown, adds it to
 the running count on `controls_chan`.
 

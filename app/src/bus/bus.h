@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <zephyr/sys/util.h>
 #include <zephyr/zbus/zbus.h>
 
 enum axis
@@ -89,6 +90,17 @@ struct request_msg
     enum probe_mode mode;
 };
 
+#define BUS_LIMIT_MIN(axis) BIT(2 * (axis))
+#define BUS_LIMIT_MAX(axis) BIT(2 * (axis) + 1)
+
+struct probe_settings
+{
+    uint16_t along_cmm;
+    uint16_t depth_cmm;
+    uint16_t step_out_cmm;
+    uint16_t max_seek_cmm;
+};
+
 struct machine_msg
 {
     bool link;
@@ -104,9 +116,11 @@ struct machine_msg
     uint16_t feed;
     uint16_t tool;
     uint32_t run_time;
+    uint8_t limits;
     char file[BUS_TEXT_LEN];
     char line_text[BUS_TEXT_LEN];
     char work_offset[BUS_TEXT_LEN];
+    struct probe_settings probe;
 };
 
 struct power_msg

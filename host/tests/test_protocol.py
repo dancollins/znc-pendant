@@ -43,7 +43,7 @@ def test_cobs_random_round_trip():
 
 def test_frame_sizes():
     assert PENDANT_FMT.size == 13
-    assert HOST_FMT.size == 73
+    assert HOST_FMT.size == 74
 
 
 def test_pendant_round_trip():

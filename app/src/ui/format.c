@@ -26,23 +26,6 @@ const char* format_axis_name(enum axis axis)
     return names[axis];
 }
 
-const char* format_probe_name(enum probe_target target)
-{
-    static const char* const names[PROBE_TARGET_COUNT] = {
-        [PROBE_BACK_LEFT] = "Back-left corner",
-        [PROBE_BACK] = "Back edge",
-        [PROBE_BACK_RIGHT] = "Back-right corner",
-        [PROBE_LEFT] = "Left edge",
-        [PROBE_TOP] = "Top face",
-        [PROBE_RIGHT] = "Right edge",
-        [PROBE_FRONT_LEFT] = "Front-left corner",
-        [PROBE_FRONT] = "Front edge",
-        [PROBE_FRONT_RIGHT] = "Front-right corner",
-    };
-
-    return names[target];
-}
-
 void format_um(int32_t um, char* buf, uint32_t len)
 {
     const uint32_t mag = (uint32_t)abs(um);
@@ -54,6 +37,31 @@ void format_um(int32_t um, char* buf, uint32_t len)
         um < 0 ? "-" : "",
         mag / 1000U,
         mag % 1000U);
+}
+
+void format_um_short(int32_t um, char* buf, uint32_t len)
+{
+    const int32_t hundredths = um / 10;
+    const uint32_t mag = (uint32_t)abs(hundredths);
+
+    snprintf(
+        buf,
+        len,
+        "%s%u.%02u",
+        hundredths < 0 ? "-" : "",
+        mag / 100U,
+        mag % 100U);
+}
+
+void format_cmm(uint16_t cmm, char* buf, uint32_t len)
+{
+    if (cmm % 100U == 0) {
+        snprintf(buf, len, "%u mm", cmm / 100U);
+    } else if (cmm % 10U == 0) {
+        snprintf(buf, len, "%u.%u mm", cmm / 100U, (cmm % 100U) / 10U);
+    } else {
+        snprintf(buf, len, "%u.%02u mm", cmm / 100U, cmm % 100U);
+    }
 }
 
 void format_step(uint8_t step, char* buf, uint32_t len)

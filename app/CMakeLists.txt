@@ -13,7 +13,7 @@ target_sources(app PRIVATE
   src/comms/wire.c
   src/input/input.c
   src/ui/format.c
-  src/ui/toast.c
+  src/ui/strip.c
   src/ui/top_bar.c
   src/ui/ui.c
   src/ui/widgets.c
@@ -23,10 +23,9 @@ target_sources(app PRIVATE
   src/ui/pages/zero.c
   src/ui/symbols/axis_stripe.c
   src/ui/symbols/battery.c
-  src/ui/symbols/status_ring.c
-  src/ui/symbols/stock.c
-  src/ui/symbols/swatch.c
-  src/ui/symbols/target_mark.c
+  src/ui/symbols/draw.c
+  src/ui/symbols/key_arrow.c
+  src/ui/symbols/probe_view.c
 )
 target_sources_ifdef(CONFIG_APP_LINK_UART app PRIVATE src/comms/link_uart.c)
 target_sources_ifdef(CONFIG_APP_TOUCH_RAW app PRIVATE src/input/touch_raw.c)

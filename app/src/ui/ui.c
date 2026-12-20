@@ -9,8 +9,8 @@
 #include "fonts/font_sans_16.h"
 #include "input/input.h"
 #include "pages/pages.h"
+#include "strip.h"
 #include "theme.h"
-#include "toast.h"
 #include "top_bar.h"
 #include "ui_internal.h"
 #include "widgets.h"
@@ -18,7 +18,7 @@
 LOG_MODULE_REGISTER(ui, LOG_LEVEL_INF);
 
 #define LOOP_MS 5
-#define BLOCKED_TOAST_MS 1000
+#define BLOCKED_MESSAGE_MS 1000
 #define REQUEST_PUB_TIMEOUT K_MSEC(5)
 #define OBS_PRIORITY 3
 
@@ -41,7 +41,10 @@ static struct
     uint16_t request_id;
     uint16_t seen_ack;
     enum request_result seen_result;
-    int64_t blocked_toast;
+    int64_t blocked_message;
+    int64_t limit_message;
+    uint8_t seen_limits;
+    int32_t last_detents;
     lv_obj_t* pages[UI_PAGE_COUNT];
     lv_obj_t* tabs[UI_PAGE_COUNT];
     lv_obj_t* tab_labels[UI_PAGE_COUNT];
@@ -77,6 +80,7 @@ static void enter_page(enum ui_page page)
     }
     ui.controls.jog_page = page == UI_PAGE_JOG;
     ui.controls_dirty = true;
+    ui.redraw = true;
 }
 
 static void jog_entry(void* obj)
@@ -149,6 +153,26 @@ static lv_obj_t* page_box(lv_obj_t* scr)
     return ui_box(scr, UI_BODY_X, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
 }
 
+static void check_limit(int32_t detents)
+{
+    static const char* const names[AXIS_COUNT][2] = {
+        {"X- LIMIT", "X+ LIMIT"},
+        {"Y- LIMIT", "Y+ LIMIT"},
+        {"Z- LIMIT", "Z+ LIMIT"},
+    };
+    const enum axis axis = ui.view.axis;
+    const bool up = detents > 0;
+    const uint8_t bit = up ? BUS_LIMIT_MAX(axis) : BUS_LIMIT_MIN(axis);
+    const bool reached = (bit & ~ui.seen_limits) != 0;
+
+    if ((ui.view.machine.limits & bit) == 0 ||
+        (!reached && k_uptime_get() - ui.limit_message < BLOCKED_MESSAGE_MS)) {
+        return;
+    }
+    ui.limit_message = k_uptime_get();
+    ui_message(names[axis][up], UI_MESSAGE_WARN);
+}
+
 static void check_result(void)
 {
     const struct machine_msg* m = &ui.view.machine;
@@ -162,9 +186,9 @@ static void check_result(void)
         return;
     }
     if (m->result == RESULT_REJECTED) {
-        toast_show("Host rejected the command");
+        ui_message("REJECTED", UI_MESSAGE_ALARM);
     } else if (m->result == RESULT_FAILED) {
-        toast_show("Command failed");
+        ui_message("FAILED", UI_MESSAGE_ALARM);
     }
 }
 
@@ -179,6 +203,10 @@ static void read_bus(void)
     zbus_chan_read(&power_chan, &power, K_FOREVER);
     ui.view.battery_pct = power.battery_pct;
     check_result();
+    if (ui.page == UI_PAGE_JOG && ui.view.deadman && ui.last_detents != 0) {
+        check_limit(ui.last_detents);
+    }
+    ui.seen_limits = ui.view.machine.limits;
     ui.redraw = true;
 }
 
@@ -197,11 +225,13 @@ static void read_input(void)
         ui.controls.jog_count =
             (int32_t)((uint32_t)ui.controls.jog_count + (uint32_t)detents);
         ui.controls_dirty = true;
+        ui.last_detents = detents;
+        check_limit(detents);
     }
     if (input_take_blocked() && ui.page == UI_PAGE_JOG &&
-        k_uptime_get() - ui.blocked_toast > BLOCKED_TOAST_MS) {
-        ui.blocked_toast = k_uptime_get();
-        toast_show("Hold dead-man to jog");
+        k_uptime_get() - ui.blocked_message > BLOCKED_MESSAGE_MS) {
+        ui.blocked_message = k_uptime_get();
+        ui_message("HOLD BUTTON", UI_MESSAGE_HOLD);
     }
 }
 
@@ -220,7 +250,9 @@ static void redraw(void)
     }
     ui.redraw = false;
     top_bar_update(&ui.view);
+    strip_update(&ui.view, ui.page == UI_PAGE_JOG);
     jog_page_update(&ui.view);
+    probe_page_update(&ui.view);
     setup_page_update(&ui.view);
 }
 
@@ -238,7 +270,8 @@ void ui_init(void)
         .axis = ui.view.axis,
         .step = ui.view.step,
     };
-    ui.blocked_toast = -BLOCKED_TOAST_MS;
+    ui.blocked_message = -BLOCKED_MESSAGE_MS;
+    ui.limit_message = -BLOCKED_MESSAGE_MS;
     ui.redraw = true;
 
     lv_obj_set_scrollable(scr, false);
@@ -248,8 +281,8 @@ void ui_init(void)
     ui.pages[UI_PAGE_PROBE] = probe_page_create(page_box(scr));
     ui.pages[UI_PAGE_ZERO] = zero_page_create(page_box(scr));
     ui.pages[UI_PAGE_SETUP] = setup_page_create(page_box(scr));
+    strip_create(scr);
     create_tabs(scr);
-    toast_create(scr);
 
     smf_set_initial(SMF_CTX(&ui), &page_states[UI_PAGE_JOG]);
     ui_step();
@@ -261,8 +294,8 @@ void ui_step(void)
     smf_run_state(SMF_CTX(&ui));
     read_bus();
     publish_controls();
-    toast_step();
     redraw();
+    top_bar_step();
 }
 
 void ui_run(void)
@@ -313,7 +346,7 @@ void ui_send(const struct request_msg* request)
     struct request_msg r = *request;
 
     if (!input_deadman_held()) {
-        toast_show("Hold dead-man to send");
+        ui_message("HOLD BUTTON", UI_MESSAGE_HOLD);
         return;
     }
     if (ui.request_id == 0) {
@@ -323,11 +356,11 @@ void ui_send(const struct request_msg* request)
     r.id = ui.request_id;
     if (zbus_chan_pub(&request_chan, &r, REQUEST_PUB_TIMEOUT) != 0) {
         LOG_WRN("request %u not published", r.id);
-        toast_show("Busy, press again");
+        ui_message("BUSY", UI_MESSAGE_WARN);
     }
 }
 
-void ui_toast(const char* text)
+void ui_message(const char* text, enum ui_message_kind kind)
 {
-    toast_show(text);
+    top_bar_message(text, kind);
 }

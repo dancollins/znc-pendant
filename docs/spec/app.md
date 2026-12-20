@@ -7,7 +7,7 @@
 | Context | Thread | Priority | Does |
 |---------|--------|----------|------|
 | Encoder | Zephyr input thread | 2 | Dead-man and MPG callbacks: atomic flag and detent counter. Touch filter. |
-| Comms | `comms` (`src/comms.c`) | 5 | Every 10 ms: reads the dead-man, turns detents into a jog, sends queued UI commands, runs the host link. The only code that sends to the machine. |
+| Comms | `comms` (`src/comms.c`) | 5 | Every 10 ms: reads the dead-man, adds detents to the running jog count, builds the pendant frame from live state, sends it and applies the newest host frame. The only code that talks to the machine. |
 | UI | `main` | 14 (lowest) | Snapshots the model, redraws with LVGL, queues commands. Never sends. |
 
 Lower numbers are higher priority. The encoder only runs when an input
@@ -21,8 +21,10 @@ screen, never a jog.
 |------|------|
 | `src/main.c` | Starts the display and backlight, then runs the UI loop every 5 ms: `ui_update()`, `lv_timer_handler()`. |
 | `src/model.c`, `model.h` | Shared pendant state behind a spinlock: machine state, positions (integer µm), selected axis and step, whether jogging is enabled (Jog page shown), dead-man, link, battery. The UI redraws from a snapshot when the version counter changes. |
-| `src/comms.c`, `comms.h` | Comms thread and command queue. |
-| `src/host_sim.c` | Simulated LinuxCNC host, run by the comms thread. Stands in for the USB link until the protocol exists. |
+| `src/comms.c`, `comms.h` | Comms thread. |
+| `src/wire.c`, `wire.h` | Frame format ([protocol](protocol.md)). |
+| `src/link_uart.c` | Interrupt-driven link UART: one transmit slot, receive ring buffer. |
+| `src/host_sim.c` | Simulated host: the host side of the same exchange, used on native_sim and in the debug build. |
 | `src/input.c` | Dead-man, MPG and touch input. |
 | `src/ui*.c` | LVGL screens. |
 | `src/screenshots.c` | native_sim only: renders each screen to the console. |
@@ -30,18 +32,27 @@ screen, never a jog.
 
 ## Commands and the dead-man
 
-Every machine command is a `struct cmd`. The UI queues it with
-`comms_submit()`, which refuses it (and the UI shows a "Hold dead-man" toast)
-if the dead-man is released. The comms thread checks the dead-man again
-immediately before sending and drops the command if it has been released since.
-This applies to every command type, stop included. Menu navigation, axis and
-step selection, and probe target selection are local and always work.
+The UI never sends. A button press calls `ui_send()`, which refuses it with a
+"Hold dead-man to send" toast if the dead-man is released, and otherwise
+latches it as the model's single pending request with a new id. A newer press
+replaces it. Comms puts the pending request in every frame until the host
+acknowledges its id. The host acts on it only if the dead-man flag is set in
+the same frame. A `rejected` or `failed` result shows as a toast.
 
-Command types: jog (axis, signed distance), zero axis, zero all, go to X0 Y0,
-safe Z, load probe (`M6 T99`), and probe (target, measure or zero).
+Jogging is state, not a command: the frame carries the running detent count,
+the selected axis and step, the dead-man and whether the Jog page is shown.
 
-The simulated host logs each command, applies jogs and zeroing to the
-positions, and shows JOG, RUN or PROBE state briefly before returning to IDLE.
+## Link
+
+`APP_LINK_UART` (default on when the devicetree has a `znc-link-uart` chosen
+node) runs the [protocol](protocol.md) on that UART. The CYD overlay chooses
+`uart0` at 921600 baud, and `boards/cyd_procpu.conf` turns off logging, printk,
+the boot banner and the UART console so the port carries only frames. Without
+it, comms exchanges state with `host_sim.c` in-process.
+
+The link is up while a valid host frame has arrived in the last 100 ms;
+otherwise the state shows OFFLINE. Signal bars come from the share of expected
+host frames received in each 500 ms window.
 
 ## Input
 
@@ -75,8 +86,18 @@ the 196 KB DRAM segment.
 
 | Option | Use |
 |--------|-----|
+| `CONFIG_APP_LINK_UART` | Protocol on the link UART; off means simulated host. |
 | `CONFIG_APP_TOUCH_RAW` | Raw touch sampler (`touch-raw.conf`). Replaces the XPT2046 driver. |
 | `CONFIG_APP_SCREENSHOTS` | native_sim screenshot run (on by default in `boards/native_sim_native_64.conf`). |
+
+## Debug build
+
+`debug.conf` and `debug.overlay` turn the link off, use the simulated host, and
+put logging back on UART0 at 115200 baud:
+
+```sh
+west build -b cyd/esp32/procpu znc-pendant/app -- -DEXTRA_CONF_FILE=debug.conf -DEXTRA_DTC_OVERLAY_FILE=debug.overlay
+```
 
 ## Raw touch mode
 

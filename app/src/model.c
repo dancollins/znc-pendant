@@ -2,8 +2,12 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/random/random.h>
+
+#include "wire.h"
 
 LOG_MODULE_REGISTER(model, LOG_LEVEL_INF);
 
@@ -13,6 +17,7 @@ static struct model model = {
     .state = MACHINE_OFFLINE,
     .axis = AXIS_X,
     .step = 1,
+    .battery_pct = MODEL_BATTERY_NONE,
 };
 
 static struct k_spinlock lock;
@@ -79,18 +84,84 @@ void model_set_jog_enabled(bool enabled)
     model_unlock(false);
 }
 
-bool model_jog_target(int32_t detents, struct cmd* out)
+void model_request(const struct cmd* cmd)
 {
     struct model* m = model_lock();
-    const bool enabled = m->jog_enabled;
 
-    *out = (struct cmd){
-        .type = CMD_JOG,
-        .axis = m->axis,
-        .distance_um = detents * model_step_um[m->step],
-    };
-    model_unlock(false);
-    return enabled;
+    if (m->request_id == 0) {
+        m->request_id = sys_rand16_get();
+    }
+    m->request_id = m->request_id == UINT16_MAX ? 1 : m->request_id + 1;
+    m->request = *cmd;
+    m->request_pending = true;
+    model_unlock(true);
+}
+
+uint8_t model_cmd_arg(const struct cmd* cmd)
+{
+    switch (cmd->type) {
+        case CMD_ZERO_AXIS:
+            return (uint8_t)cmd->axis;
+        case CMD_PROBE:
+            return (uint8_t)((cmd->target & 0x0F) | ((cmd->mode & 0x0F) << 4));
+        default:
+            return 0;
+    }
+}
+
+static void copy_page(char* dst, const uint8_t* src)
+{
+    memcpy(dst, src, WIRE_PAGE_SIZE);
+    dst[WIRE_PAGE_SIZE] = '\0';
+}
+
+void model_host_update(const struct host_state* h)
+{
+    struct model* m = model_lock();
+
+    m->state = MACHINE_OFFLINE;
+    if (h->state < MACHINE_STATE_COUNT) {
+        m->state = (enum machine_state)h->state;
+    }
+    memcpy(m->pos_um, h->pos_um, sizeof(m->pos_um));
+    m->line = h->line;
+    m->lines = h->lines;
+    m->feed_override = h->feed_override;
+    m->spindle_override = h->spindle_override;
+    m->spindle_rpm = h->spindle_rpm;
+    m->feed = h->feed;
+    m->tool = h->tool;
+    m->run_time = h->run_time;
+    if (h->page == WIRE_PAGE_FILE) {
+        copy_page(m->file, h->page_data);
+    } else if (h->page == WIRE_PAGE_LINE_TEXT) {
+        copy_page(m->line_text, h->page_data);
+    } else if (h->page == WIRE_PAGE_WORK_OFFSET) {
+        copy_page(m->work_offset, h->page_data);
+    }
+    if (m->request_pending && h->action_ack == m->request_id) {
+        m->request_pending = false;
+    }
+    if (h->action_ack != 0) {
+        m->result_id = h->action_ack;
+        m->result = h->action_result;
+    }
+    model_unlock(true);
+}
+
+void model_set_link(bool ok, uint8_t bars)
+{
+    struct model* m = model_lock();
+    const bool went_offline = !ok && m->state != MACHINE_OFFLINE;
+    const bool changed =
+        m->link != ok || m->signal_bars != bars || went_offline;
+
+    m->link = ok;
+    m->signal_bars = bars;
+    if (!ok) {
+        m->state = MACHINE_OFFLINE;
+    }
+    model_unlock(changed);
 }
 
 void model_set_deadman(bool held)
@@ -115,6 +186,7 @@ const char* model_state_name(enum machine_state state)
         [MACHINE_HOLD] = "HOLD",
         [MACHINE_PROBE] = "PROBE",
         [MACHINE_ALARM] = "ALARM",
+        [MACHINE_MDI] = "MDI",
     };
 
     return names[state];

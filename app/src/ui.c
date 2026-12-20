@@ -2,9 +2,9 @@
 
 #include <zephyr/kernel.h>
 
-#include "comms.h"
 #include "input.h"
 #include "ui_theme.h"
+#include "wire.h"
 
 #define RING 18
 #define BARS 4
@@ -28,6 +28,10 @@ static struct
     struct model model;
     uint32_t version;
     int64_t blocked_toast;
+    uint16_t result_id;
+    uint8_t result;
+    lv_obj_t* batt;
+    lv_obj_t* nub;
     enum ui_page page;
     lv_obj_t* ring;
     lv_obj_t* state;
@@ -41,6 +45,8 @@ static struct
     uint32_t toast_until;
 } ui;
 
+static void check_result(const struct model* m);
+
 static lv_color_t state_color(enum machine_state state)
 {
     switch (state) {
@@ -52,6 +58,7 @@ static lv_color_t state_color(enum machine_state state)
             return C_OK;
         case MACHINE_HOLD:
         case MACHINE_PROBE:
+        case MACHINE_MDI:
             return C_WARN;
         case MACHINE_ALARM:
             return C_ALARM;
@@ -77,11 +84,13 @@ static void create_bar(lv_obj_t* scr)
     const int32_t batt_x = UI_W - 8 - BATT_W - 3;
     const int32_t batt_y = (UI_BAR_H - BATT_H) / 2;
     lv_obj_t* batt = ui_box(bar, batt_x, batt_y, BATT_W, BATT_H);
+    ui.batt = batt;
     lv_obj_set_style_radius(batt, 3, 0);
     ui_style_outline(batt, C_TX2, 2);
     lv_obj_t* nub = ui_box(bar, batt_x + BATT_W, batt_y + 3, 3, BATT_H - 6);
     lv_obj_set_style_radius(nub, 1, 0);
     ui_style_fill(nub, C_TX2);
+    ui.nub = nub;
     ui.batt_fill = ui_box(batt, 1, 1, BATT_W - 6, BATT_H - 6);
     lv_obj_set_style_radius(ui.batt_fill, 1, 0);
 
@@ -162,6 +171,14 @@ static void update_bar(const struct model* m)
         ui_style_fill(ui.bars[i], on ? C_TX : C_S4);
     }
 
+    const bool has_battery = m->battery_pct != MODEL_BATTERY_NONE;
+
+    lv_obj_set_hidden(ui.batt, !has_battery);
+    lv_obj_set_hidden(ui.nub, !has_battery);
+    if (!has_battery) {
+        return;
+    }
+
     const int32_t full = BATT_W - 6;
     const int32_t w = full * m->battery_pct / 100;
 
@@ -236,6 +253,7 @@ void ui_update(void)
     ui.version = m->version;
 
     update_bar(m);
+    check_result(m);
     ui_jog_update(m);
     ui_probe_update(m);
     ui_zero_update(m);
@@ -266,7 +284,23 @@ void ui_toast(const char* text)
 
 void ui_send(const struct cmd* cmd)
 {
-    if (!comms_submit(cmd)) {
+    if (!input_deadman_held()) {
         ui_toast("Hold dead-man to send");
+        return;
+    }
+    model_request(cmd);
+}
+
+static void check_result(const struct model* m)
+{
+    if (m->result_id == ui.result_id && m->result == ui.result) {
+        return;
+    }
+    ui.result_id = m->result_id;
+    ui.result = m->result;
+    if (m->result == WIRE_RESULT_REJECTED) {
+        ui_toast("Host rejected the command");
+    } else if (m->result == WIRE_RESULT_FAILED) {
+        ui_toast("Command failed");
     }
 }

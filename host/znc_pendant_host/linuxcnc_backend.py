@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+import logging
+import math
+import threading
+import time
+from typing import Dict, List, Optional
+
+from .machine import Machine, Status
+from .protocol import Result, State
+
+log = logging.getLogger("znc_pendant.linuxcnc")
+
+MODE_TIMEOUT_S = 2.0
+MDI_TIMEOUT_S = 600.0
+POLL_S = 0.05
+AXES = "xyz"
+
+
+class LinuxCNCMachine(Machine):
+    def __init__(self, name: str = "znc-pendant") -> None:
+        import hal
+        import linuxcnc
+
+        self._lc = linuxcnc
+        self._hal = hal.component(name)
+        h = self._hal
+        h.newpin("jog-counts", hal.HAL_S32, hal.HAL_OUT)
+        h.newpin("jog-scale", hal.HAL_FLOAT, hal.HAL_OUT)
+        for axis in AXES:
+            h.newpin(f"jog-enable-{axis}", hal.HAL_BIT, hal.HAL_OUT)
+        h.newpin("heartbeat", hal.HAL_BIT, hal.HAL_OUT)
+        h.newpin("link-ok", hal.HAL_BIT, hal.HAL_OUT)
+        h.newpin("deadman", hal.HAL_BIT, hal.HAL_OUT)
+        h.ready()
+
+        self._stat = linuxcnc.stat()
+        self._cmd = linuxcnc.command()
+        self._beat = False
+        self._results: Dict[int, Result] = {}
+        self._lock = threading.Lock()
+        self._worker: Optional[threading.Thread] = None
+        self._file = ""
+        self._lines: List[str] = []
+        self._run_start: Optional[float] = None
+        self._run_time = 0.0
+
+    def set_jog(self, counts: int, scale_mm: float, axis: int, enabled: bool) -> None:
+        h = self._hal
+        h["jog-counts"] = counts
+        h["jog-scale"] = scale_mm
+        for i, name in enumerate(AXES):
+            h[f"jog-enable-{name}"] = enabled and i == axis
+
+    def set_link(self, link_ok: bool, deadman: bool) -> None:
+        self._hal["link-ok"] = link_ok
+        self._hal["deadman"] = deadman
+
+    def heartbeat(self) -> None:
+        self._beat = not self._beat
+        self._hal["heartbeat"] = self._beat
+
+    def mdi(self, request_id: int, text: str) -> None:
+        with self._lock:
+            busy = self._worker is not None and self._worker.is_alive()
+            if busy:
+                self._results[request_id] = Result.REJECTED
+                return
+            self._results[request_id] = Result.PENDING
+            self._worker = threading.Thread(
+                target=self._run_mdi, args=(request_id, text), daemon=True
+            )
+            self._worker.start()
+
+    def result(self, request_id: int) -> Result:
+        with self._lock:
+            return self._results.get(request_id, Result.PENDING)
+
+    def _run_mdi(self, request_id: int, text: str) -> None:
+        lc = self._lc
+        stat = lc.stat()
+        result = Result.FAILED
+        try:
+            stat.poll()
+            if stat.task_state != lc.STATE_ON or stat.interp_state != lc.INTERP_IDLE:
+                result = Result.REJECTED
+            else:
+                if stat.task_mode != lc.MODE_MDI:
+                    self._cmd.mode(lc.MODE_MDI)
+                    if self._cmd.wait_complete(MODE_TIMEOUT_S) == -1:
+                        raise RuntimeError("timed out entering MDI mode")
+                self._cmd.mdi(text)
+                result = self._wait_idle(stat)
+                self._cmd.mode(lc.MODE_MANUAL)
+                self._cmd.wait_complete(MODE_TIMEOUT_S)
+        except Exception as exc:
+            log.error("mdi %r failed: %s", text, exc)
+        with self._lock:
+            self._results[request_id] = result
+
+    def _wait_idle(self, stat) -> Result:
+        lc = self._lc
+        deadline = time.monotonic() + MDI_TIMEOUT_S
+        time.sleep(POLL_S)
+        while time.monotonic() < deadline:
+            stat.poll()
+            if stat.task_state != lc.STATE_ON:
+                return Result.FAILED
+            if stat.interp_state == lc.INTERP_IDLE:
+                return Result.DONE
+            time.sleep(POLL_S)
+        return Result.FAILED
+
+    def status(self) -> Status:
+        lc = self._lc
+        try:
+            self._stat.poll()
+        except lc.error as exc:
+            log.debug("stat poll failed: %s", exc)
+            return Status(state=State.OFFLINE)
+        s = self._stat
+        state = self._state(s)
+        self._track_run_time(state)
+        self._load_file(s.file)
+        line = max(s.motion_line, s.current_line) if state == State.RUN else 0
+        spindle = s.spindle[0] if s.spindle else {}
+        return Status(
+            state=state,
+            pos_mm=work_position(s),
+            line=line,
+            lines=len(self._lines),
+            feed_override=int(round(s.feedrate * 100)),
+            spindle_override=int(round(spindle.get("override", 1.0) * 100)),
+            spindle_rpm=int(abs(spindle.get("speed", 0.0))),
+            feed=int(round(s.current_vel * 60.0)),
+            tool=s.tool_in_spindle,
+            run_time=int(self._run_time),
+            file=s.file,
+            line_text=self._lines[line - 1] if 0 < line <= len(self._lines) else "",
+            work_offset=work_offset_name(s.g5x_index),
+        )
+
+    def _state(self, s) -> State:
+        lc = self._lc
+        if s.task_state != lc.STATE_ON:
+            return State.ALARM
+        if getattr(s, "probing", False):
+            return State.PROBE
+        if s.interp_state == lc.INTERP_PAUSED or s.task_paused:
+            return State.HOLD
+        if s.interp_state != lc.INTERP_IDLE:
+            return State.RUN if s.task_mode == lc.MODE_AUTO else State.MDI
+        if s.current_vel > 1e-6:
+            return State.JOG
+        return State.IDLE
+
+    def _track_run_time(self, state: State) -> None:
+        now = time.monotonic()
+        if state in (State.RUN, State.HOLD):
+            if self._run_start is None:
+                self._run_start = now - self._run_time
+            self._run_time = now - self._run_start
+        elif state == State.IDLE:
+            self._run_start = None
+
+    def _load_file(self, path: str) -> None:
+        if path == self._file:
+            return
+        self._file = path
+        self._run_time = 0.0
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                self._lines = f.read().splitlines()
+        except OSError:
+            self._lines = []
+
+
+def work_position(s) -> List[float]:
+    pos = [
+        s.actual_position[i] - s.g5x_offset[i] - s.tool_offset[i] for i in range(3)
+    ]
+    angle = math.radians(-s.rotation_xy)
+    if angle:
+        x, y = pos[0], pos[1]
+        pos[0] = x * math.cos(angle) - y * math.sin(angle)
+        pos[1] = x * math.sin(angle) + y * math.cos(angle)
+    return [pos[i] - s.g92_offset[i] for i in range(3)]
+
+
+def work_offset_name(index: int) -> str:
+    names = ["G53", "G54", "G55", "G56", "G57", "G58", "G59", "G59.1", "G59.2", "G59.3"]
+    return names[index] if 0 <= index < len(names) else ""

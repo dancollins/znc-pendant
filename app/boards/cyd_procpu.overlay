@@ -1,4 +1,8 @@
 / {
+	chosen {
+		znc-link-uart = &uart0;
+	};
+
 	aliases {
 		deadman = &boot_button;
 		mpg = &mpg;
@@ -12,4 +16,8 @@
 		sample-time-us = <200>;
 		idle-timeout-ms = <200>;
 	};
+};
+
+&uart0 {
+	current-speed = <921600>;
 };

@@ -15,7 +15,9 @@ target_sources(app PRIVATE
   src/ui_probe.c
   src/ui_setup.c
   src/ui_zero.c
+  src/wire.c
 )
+target_sources_ifdef(CONFIG_APP_LINK_UART app PRIVATE src/link_uart.c)
 target_sources_ifdef(CONFIG_APP_TOUCH_RAW app PRIVATE src/touch_raw.c)
 target_sources_ifdef(CONFIG_APP_SCREENSHOTS app PRIVATE src/screenshots.c)
 

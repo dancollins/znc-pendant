@@ -1,0 +1,26 @@
+loadusr -Wn znc-pendant znc-pendant --port /dev/ttyUSB0 --name znc-pendant
+
+loadrt watchdog num_inputs=1
+addf watchdog.process servo-thread
+addf watchdog.set-timeouts servo-thread
+setp watchdog.timeout-0 0.1
+net znc-heartbeat znc-pendant.heartbeat => watchdog.input-0
+net znc-arm motion.motion-enabled => watchdog.enable-in
+
+loadrt and2 names=znc-and-x,znc-and-y,znc-and-z
+addf znc-and-x servo-thread
+addf znc-and-y servo-thread
+addf znc-and-z servo-thread
+net znc-ok watchdog.ok-out => znc-and-x.in0 znc-and-y.in0 znc-and-z.in0
+net znc-en-x znc-pendant.jog-enable-x => znc-and-x.in1
+net znc-en-y znc-pendant.jog-enable-y => znc-and-y.in1
+net znc-en-z znc-pendant.jog-enable-z => znc-and-z.in1
+net znc-jog-x znc-and-x.out => axis.x.jog-enable
+net znc-jog-y znc-and-y.out => axis.y.jog-enable
+net znc-jog-z znc-and-z.out => axis.z.jog-enable
+
+net znc-counts znc-pendant.jog-counts => axis.x.jog-counts axis.y.jog-counts axis.z.jog-counts
+net znc-scale znc-pendant.jog-scale => axis.x.jog-scale axis.y.jog-scale axis.z.jog-scale
+setp axis.x.jog-vel-mode 1
+setp axis.y.jog-vel-mode 1
+setp axis.z.jog-vel-mode 1

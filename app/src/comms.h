@@ -2,13 +2,15 @@
 #define ZNC_COMMS_H_
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
-#include "model.h"
+#include "wire.h"
 
-bool comms_submit(const struct cmd* cmd);
+void host_sim_exchange(const struct pendant_state* p, struct host_state* h);
 
-void host_init(void);
-void host_send(const struct cmd* cmd);
-void host_tick(void);
+int link_init(void);
+bool link_send(const uint8_t* data, size_t len);
+size_t link_read(uint8_t* buf, size_t cap);
 
 #endif

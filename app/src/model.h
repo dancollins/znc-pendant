@@ -21,6 +21,8 @@ enum machine_state
     MACHINE_HOLD,
     MACHINE_PROBE,
     MACHINE_ALARM,
+    MACHINE_MDI,
+    MACHINE_STATE_COUNT,
 };
 
 enum probe_target
@@ -39,7 +41,7 @@ enum probe_target
 
 enum cmd_type
 {
-    CMD_JOG,
+    CMD_NONE,
     CMD_ZERO_AXIS,
     CMD_ZERO_ALL,
     CMD_GOTO_XY0,
@@ -64,6 +66,8 @@ struct cmd
 };
 
 #define MODEL_STEP_COUNT 3
+#define MODEL_TEXT_LEN 33
+#define MODEL_BATTERY_NONE 0xFF
 
 struct model
 {
@@ -76,8 +80,26 @@ struct model
     bool link;
     uint8_t signal_bars;
     uint8_t battery_pct;
+    uint32_t line;
+    uint32_t lines;
+    uint16_t feed_override;
+    uint16_t spindle_override;
+    uint16_t spindle_rpm;
+    uint16_t feed;
+    uint16_t tool;
+    uint32_t run_time;
+    char file[MODEL_TEXT_LEN];
+    char line_text[MODEL_TEXT_LEN];
+    char work_offset[MODEL_TEXT_LEN];
+    struct cmd request;
+    uint16_t request_id;
+    bool request_pending;
+    uint16_t result_id;
+    uint8_t result;
     uint32_t version;
 };
+
+struct host_state;
 
 extern const int32_t model_step_um[MODEL_STEP_COUNT];
 
@@ -87,7 +109,10 @@ uint32_t model_version(void);
 void model_select_axis(enum axis axis);
 void model_select_step(uint8_t step);
 void model_set_jog_enabled(bool enabled);
-bool model_jog_target(int32_t detents, struct cmd* out);
+void model_request(const struct cmd* cmd);
+uint8_t model_cmd_arg(const struct cmd* cmd);
+void model_host_update(const struct host_state* h);
+void model_set_link(bool ok, uint8_t bars);
 
 void model_set_deadman(bool held);
 struct model* model_lock(void);

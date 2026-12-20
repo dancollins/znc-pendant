@@ -1,7 +1,7 @@
 # Protocol
 
-Status: designed, not yet built. The firmware still uses the simulated host in
-`src/host_sim.c`. Agreed points are decisions 26 to 29 in
+Built: firmware `src/wire.c`, `src/link_uart.c` and `src/comms.c`; host
+component in `host/`. Agreed points are decisions 26 to 29 in
 [decisions.md](../decisions.md); field layouts, periods and rates below are
 implementation choices.
 
@@ -12,8 +12,11 @@ implementation choices.
 - 921600 baud, 8N1, no flow control.
 - The CH340 has bulk USB endpoints only; there is no isochronous option.
   Real-time behaviour comes from the protocol instead (below).
-- The board's DTR/RTS lines drive the ESP32 reset and boot pins. The host must
-  open the port with DTR and RTS deasserted, or opening it resets the pendant.
+- The board's DTR/RTS lines drive the ESP32 reset and boot pins through the
+  usual two-transistor auto-reset circuit. Linux asserts both on open, which
+  leaves the ESP32 running. The host then releases RTS before DTR: releasing
+  DTR first pulls EN low and resets the pendant. Closing the port may still
+  reset it.
 
 ## Principles
 
@@ -28,7 +31,9 @@ implementation choices.
 
 ## Framing
 
-Each frame is `COBS(payload || CRC-16)` followed by a `0x00` delimiter. Bytes
+Each frame is `COBS(payload || CRC-16)` followed by a `0x00` delimiter. The
+CRC is CRC-16/CCITT-FALSE (polynomial 0x1021, initial value 0xFFFF; Zephyr
+`crc16_itu_t(0xFFFF, ...)`), stored little-endian. Bytes
 that do not decode to a frame with a valid CRC and a known type and length are
 discarded. This also skips the ESP32 boot ROM output after a reset.
 
@@ -37,7 +42,7 @@ UART0 only in a debug build.
 
 ## Pendant to host
 
-Every 10 ms, from the comms thread. Little-endian.
+Every 10 ms, from the comms thread. Little-endian, 13 bytes.
 
 | Field | Type | Meaning |
 |-------|------|---------|
@@ -51,9 +56,17 @@ Every 10 ms, from the comms thread. Little-endian.
 | action | u8 | Request type (zero axis, zero all, go X0 Y0, safe Z, load probe, probe) |
 | arg | u8 | Request argument (axis, or probe target and mode) |
 
-The pendant writes the frame straight into the UART hardware FIFO (128 bytes)
-when there is room, and skips the period otherwise. There is no software
-transmit buffer.
+The UART is interrupt driven. The pendant holds one frame slot: if the previous
+frame has not yet been moved into the 128-byte hardware FIFO, the new frame is
+skipped. Received bytes go into a 512-byte ring buffer; each comms pass decodes
+everything available and uses the newest valid host frame.
+
+Field values: `axis` 0-2 is X, Y, Z. `step` 0-2 is 0.01, 0.1, 1 mm. `action`:
+1 zero axis (`arg` = axis), 2 zero all, 3 go X0 Y0, 4 safe Z, 5 load probe,
+6 probe (`arg` = target | mode << 4; target 0-8 row-major from back-left,
+mode 0 measure, 1 zero). Machine `state`: 0 offline, 1 idle, 2 jog, 3 run,
+4 hold, 5 probe, 6 alarm, 7 MDI. `action_result`: 0 pending, 1 done,
+2 rejected, 3 failed.
 
 ### One-off requests
 
@@ -64,11 +77,13 @@ zero all, go X0 Y0, safe Z, load probe and probe.
 A button press sets a new `action_id` with its `action` and `arg`. The pendant
 repeats them in every frame until the host acknowledges that id; a newer press
 replaces an unacknowledged one. The host acts on each id once, and only when
-the dead-man flag is set in the same frame.
+the dead-man flag is set in the same frame; otherwise it acknowledges with
+`rejected`. Ids start from a random value at boot and never use 0, so a
+restarted pendant does not repeat ids the host has already handled.
 
 ## Host to pendant
 
-Every 20 ms. Real-time fields:
+Every 20 ms. Little-endian, 73 bytes.
 
 | Field | Type | Meaning |
 |-------|------|---------|
@@ -80,8 +95,8 @@ Every 20 ms. Real-time fields:
 | action_result | u8 | Result of that request |
 | line | u32 | Current program line |
 | lines | u32 | Program line count |
-| feed_override | u8 | Percent |
-| spindle_override | u8 | Percent |
+| feed_override | u16 | Percent |
+| spindle_override | u16 | Percent |
 | spindle_rpm | u16 | Spindle speed |
 | feed | u16 | Feed rate, mm/min |
 | tool | u16 | Tool number |
@@ -97,11 +112,68 @@ work offset. A full refresh takes a few frames.
 
 ## LinuxCNC side
 
-A Python userspace HAL component started by `loadusr`:
+`host/` is a Python userspace HAL component (`host/bin/znc-pendant`, which runs
+`python3 -m znc_pendant_host`).
 
-- Drives `axis.L.jog-counts` from `jog_count`, `axis.L.jog-scale` from `step`,
-  and `axis.L.jog-enable` for the selected axis from the dead-man flag, with
-  `axis.L.jog-vel-mode` true so the axis stops when the wheel stops.
-- Clears `jog-enable` when the link is lost.
-- Runs one-off requests as `halui` MDI commands defined in the INI file.
-- Fills the host frame from LinuxCNC status.
+| Module | Role |
+|--------|------|
+| `protocol.py` | Framing and frame layouts. No LinuxCNC imports. |
+| `component.py` | The loop: newest-frame decoding, link timeout, jog counts, request handling, host frames on 20 ms deadlines. |
+| `transport.py` | Serial port that never queues: writes are skipped while more than 64 bytes are waiting. |
+| `machine.py` | Interface the component drives. |
+| `linuxcnc_backend.py` | HAL pins and the `linuxcnc` status and command API. |
+| `sim_backend.py` | Simulated machine for testing without LinuxCNC. |
+| `commands.py` | MDI text for each request; override with `--command ACTION=TEXT`. |
+| `emulator.py` | Python pendant used by the tests. |
+
+### Jogging
+
+- `jog_count` differences are added to the `jog-counts` output pin. The first
+  frame after the link comes up only sets the baseline.
+- `jog-scale` is the selected step in mm. `jog-enable-x/y/z` is true only for
+  the selected axis, while the link is up, the dead-man is held and the Jog page
+  is shown.
+- `host/hal/znc-pendant.hal` connects these to `axis.L.jog-*` with
+  `axis.L.jog-vel-mode` true, so the axis stops when the wheel stops. Wheel
+  jogging only works in manual mode.
+
+### Watchdog
+
+The component toggles `heartbeat` on every loop. The stock realtime `watchdog`
+component (timeout 0.1 s) gates each `jog-enable` through an `and2`, so a stalled
+or killed component stops jogging in realtime. The watchdog latches: it re-arms
+on a rising edge of `enable-in`, which the example wires to
+`motion.motion-enabled`, so after a trip the machine must be switched off and on.
+Configs that already load `watchdog` or `and2` must merge these lines.
+
+### Requests
+
+Requests run as MDI through `linuxcnc.command()` on a worker thread, so the loop
+and heartbeat never block. The machine must be on and the interpreter idle, or
+the request is rejected. The worker switches to MDI mode, sends the command,
+reports `pending` until the interpreter is idle again, then reports `done` or
+`failed` and switches back to manual mode so the wheel works again.
+
+| Request | Default MDI |
+|---------|-------------|
+| Zero axis | `G10 L20 P0 X0` (Y0, Z0) |
+| Zero all | `G10 L20 P0 X0 Y0 Z0` |
+| Go X0 Y0 | `G0 X0 Y0` |
+| Safe Z | `G53 G0 Z0` |
+| Load probe | `M6 T99` |
+| Probe | `o<znc_probe> call [target] [mode]` (subroutine supplied by the machine config) |
+
+### Status
+
+The host frame comes from `linuxcnc.stat()`. Work position is
+`actual_position - g5x_offset - tool_offset`, rotated by `-rotation_xy`, minus
+`g92_offset`. This follows the AXIS GUI and is not stated in the LinuxCNC docs.
+Program line count and line text come from reading the loaded file. Run time is
+counted by the component while the program runs.
+
+### Tests
+
+`host/tests` run without LinuxCNC (`pip install -r scripts/requirements-host.txt`,
+then `python -m pytest` in `host/`): framing, corruption and resync, count
+wrap, dropped frames, link loss, request deduplication and dead-man rejection,
+skipped sends, and a loopback through a pseudo-terminal.

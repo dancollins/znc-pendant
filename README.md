@@ -31,6 +31,21 @@ west espressif monitor
 
 Fonts are generated at build time from `app/fonts` with Pillow.
 
+The normal build uses the USB serial port for the LinuxCNC link only, so
+there is no console. For logs and the simulated host, build with
+`-- -DEXTRA_CONF_FILE=debug.conf -DEXTRA_DTC_OVERLAY_FILE=debug.overlay`.
+
+## LinuxCNC component
+
+```sh
+pip install -r znc-pendant/scripts/requirements-host.txt
+znc-pendant/host/bin/znc-pendant --backend sim --port /dev/ttyUSB0 -v
+(cd znc-pendant/host && python -m pytest)
+```
+
+`--backend sim` runs against a simulated machine without LinuxCNC. On a
+LinuxCNC machine, add `host/hal/znc-pendant.hal` to the config's HAL files.
+
 ## Screenshots
 
 ```sh

@@ -16,4 +16,16 @@ config APP_SCREENSHOTS
 	  each screen as base64 RGB888 between SHOT-BEGIN and SHOT-END lines.
 	  scripts/screenshots.py turns the output into PNG files.
 
+config APP_LINK_UART
+	bool "Talk to the LinuxCNC host over the link UART"
+	default y
+	depends on $(dt_chosen_enabled,znc-link-uart)
+	select SERIAL
+	select UART_INTERRUPT_DRIVEN
+	select CRC
+	help
+	  Exchanges fixed-size frames with the LinuxCNC host component over
+	  the UART chosen as znc-link-uart. When disabled, the comms thread
+	  talks to a simulated host instead.
+
 source "Kconfig.zephyr"

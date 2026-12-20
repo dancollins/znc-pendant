@@ -237,6 +237,30 @@ def test_read_probe_settings_from_ini():
     assert (s.along_mm, s.depth_mm, s.step_out_mm, s.max_seek_mm) == (5.0, 3.0, 0.0, 10.0)
 
 
+def test_load_probe_settings_exits_when_ini_missing():
+    from znc_pendant_host.linuxcnc_backend import load_probe_settings
+
+    class Ini:
+        def find(self, section, name):
+            return {"DEPTH": "3"}.get(name)
+
+    class FakeLinuxCNC:
+        class error(Exception):
+            pass
+
+        @classmethod
+        def ini(cls, path):
+            if path != "/cfg/printnc.ini":
+                raise cls.error("inifile.open() failed")
+            return Ini()
+
+    assert load_probe_settings(FakeLinuxCNC, "/cfg/printnc.ini").depth_mm == 3.0
+    with pytest.raises(SystemExit, match="printnc.ini"):
+        load_probe_settings(FakeLinuxCNC, "printnc.ini")
+    with pytest.raises(SystemExit, match="INI_FILE_NAME"):
+        load_probe_settings(FakeLinuxCNC, None)
+
+
 def test_jog_stops_at_soft_limit_and_reports_it(rig):
     comp, pendant, machine = rig[1], rig[2], rig[3]
     pendant.state.deadman = True

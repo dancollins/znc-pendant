@@ -148,7 +148,8 @@ example `--command "SAFE_Z=G53 G0 Z-5"`. Action names are `ZERO_AXIS`,
 `ZERO_ALL`, `GOTO_XY0`, `SAFE_Z`, `LOAD_PROBE` and `PROBE`.
 
 Probe depths and distances on the Probe page come from your `.ini`'s
-`[PROBE]` section (`ALONG`, `DEPTH`, `TOLERANCE`, `MAX_SEEK`).
+`[PROBE]` section (`ALONG`, `DEPTH`, `TOLERANCE`, `MAX_SEEK`). The host reads it at start-up and
+exits with an error if it cannot open the INI, which stops LinuxCNC starting.
 
 ## Host development
 

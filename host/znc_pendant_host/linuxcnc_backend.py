@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 import threading
 import time
 from typing import Dict, List, Optional
@@ -26,6 +27,7 @@ class LinuxCNCMachine(Machine):
         import linuxcnc
 
         self._lc = linuxcnc
+        self._probe = load_probe_settings(linuxcnc, os.environ.get("INI_FILE_NAME"))
         self._hal = hal.component(name)
         h = self._hal
         for axis in AXES:
@@ -45,7 +47,6 @@ class LinuxCNCMachine(Machine):
         self._lock = threading.Lock()
         self._worker: Optional[threading.Thread] = None
         self._file = ""
-        self._probe: Optional[ProbeSettings] = None
         self._lines: List[str] = []
         self._run_start: Optional[float] = None
         self._run_time = 0.0
@@ -146,14 +147,9 @@ class LinuxCNCMachine(Machine):
             file=s.file,
             line_text=self._lines[line - 1] if 0 < line <= len(self._lines) else "",
             work_offset=work_offset_name(s.g5x_index),
-            probe=self._probe_settings(s.ini_filename),
+            probe=self._probe,
             limits=limit_bits(s),
         )
-
-    def _probe_settings(self, ini_path: str) -> ProbeSettings:
-        if self._probe is None:
-            self._probe = read_probe_settings(self._lc.ini(ini_path))
-        return self._probe
 
     def _state(self, s) -> State:
         lc = self._lc
@@ -217,6 +213,18 @@ def limit_bits(s) -> int:
 def work_offset_name(index: int) -> str:
     names = ["G53", "G54", "G55", "G56", "G57", "G58", "G59", "G59.1", "G59.2", "G59.3"]
     return names[index] if 0 <= index < len(names) else ""
+
+
+def load_probe_settings(lc, ini_path: Optional[str]) -> ProbeSettings:
+    if not ini_path:
+        raise SystemExit("INI_FILE_NAME is not set: start znc-pendant from the machine's HAL file")
+    try:
+        ini = lc.ini(ini_path)
+    except lc.error as exc:
+        raise SystemExit(f"cannot open INI file {ini_path!r}: {exc}") from exc
+    settings = read_probe_settings(ini)
+    log.info("probe settings from %s: %s", ini_path, settings)
+    return settings
 
 
 def read_probe_settings(ini) -> ProbeSettings:

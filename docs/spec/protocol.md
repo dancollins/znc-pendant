@@ -117,7 +117,8 @@ so the frame size stays fixed. A full refresh takes a few frames.
 | 2 | Active work offset, for example `G54` |
 | 3 | Probe distances: four u16 in hundredths of a mm (along, depth, step-out, max seek) |
 
-The host reads the probe distances once from the LinuxCNC INI: `[PROBE]DEPTH`,
+At start-up the host reads the probe distances from the INI named by
+`INI_FILE_NAME` (set by LinuxCNC), and exits if it cannot open it: `[PROBE]DEPTH`,
 `[PROBE]MAX_SEEK`, `[PROBE]TOLERANCE` (how far the face routines step out),
 and optionally `[PROBE]ALONG` (default 5 mm, the `probe_corner` default). A missing value is sent as 0,
 which the pendant shows as `-- mm`.

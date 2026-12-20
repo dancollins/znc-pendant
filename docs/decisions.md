@@ -63,3 +63,4 @@ without discussion.
 | 55 | The host reads the INI (from `INI_FILE_NAME`) at start-up and exits if it cannot open it, rather than running on default probe settings. | 2026-12-21 |
 | 56 | Home all is a pendant command (LinuxCNC `home(-1)`, then teleop). Until every joint is homed a panel with Home all covers Jog, Probe and Zero, and the wheel does not jog. | 2026-12-21 |
 | 57 | While LinuxCNC is paused (such as the M0 in the M6 tool change) a panel with Resume covers Jog, Probe and Zero. Resume sends `auto(AUTO_RESUME)` even while the paused request is pending. The pendant has no pause button. | 2026-12-21 |
+| 58 | The wheel is smoothed by a realtime `ilowpass` per axis in the HAL file, with the host sending 100 counts per detent. | 2026-12-21 |

@@ -8,9 +8,23 @@ net znc-heartbeat znc-pendant.heartbeat => watchdog.input-0
 net znc-arm motion.motion-enabled => watchdog.enable-in
 net znc-ok watchdog.ok-out => axis.x.jog-enable axis.y.jog-enable axis.z.jog-enable
 
-net znc-counts-x znc-pendant.jog-counts-x => axis.x.jog-counts
-net znc-counts-y znc-pendant.jog-counts-y => axis.y.jog-counts
-net znc-counts-z znc-pendant.jog-counts-z => axis.z.jog-counts
+loadrt ilowpass names=znc-lp-x,znc-lp-y,znc-lp-z
+addf znc-lp-x servo-thread
+addf znc-lp-y servo-thread
+addf znc-lp-z servo-thread
+setp znc-lp-x.scale 1
+setp znc-lp-y.scale 1
+setp znc-lp-z.scale 1
+setp znc-lp-x.gain 0.02
+setp znc-lp-y.gain 0.02
+setp znc-lp-z.gain 0.02
+
+net znc-counts-x znc-pendant.jog-counts-x => znc-lp-x.in
+net znc-counts-y znc-pendant.jog-counts-y => znc-lp-y.in
+net znc-counts-z znc-pendant.jog-counts-z => znc-lp-z.in
+net znc-smooth-x znc-lp-x.out => axis.x.jog-counts
+net znc-smooth-y znc-lp-y.out => axis.y.jog-counts
+net znc-smooth-z znc-lp-z.out => axis.z.jog-counts
 net znc-scale znc-pendant.jog-scale => axis.x.jog-scale axis.y.jog-scale axis.z.jog-scale
 setp axis.x.jog-vel-mode 1
 setp axis.y.jog-vel-mode 1

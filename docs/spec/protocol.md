@@ -146,9 +146,16 @@ which the pendant shows as `-- mm`.
   pendant's `jog_count` is added to the selected axis's pin only while the link
   is up, the dead-man is held and the Jog page is shown; the other pins do not
   change. The first frame after the link comes up only sets the baseline.
-- `jog-scale` is the selected step in mm, shared by all axes.
-- `host/hal/znc-pendant.hal` connects these to `axis.L.jog-counts` and
-  `axis.L.jog-scale`, with `axis.L.jog-vel-mode` true.
+- The count pins move 100 counts per detent and `jog-scale` is the selected
+  step in mm divided by 100, shared by all axes. The finer counts let the
+  filter below move the target in 1/100 steps.
+- `host/hal/znc-pendant.hal` passes each count pin through a realtime
+  `ilowpass` (`znc-lp-x/y/z`, `scale` 1, `gain` 0.02) to `axis.L.jog-counts`,
+  and `jog-scale` to `axis.L.jog-scale`, with `axis.L.jog-vel-mode` true.
+  Without the filter each detent reaches the planner as a step, which
+  accelerates and brakes for every one. `gain` is the fraction of the remaining
+  distance covered each servo period: 0.02 at 1 kHz is about a 50 ms time
+  constant. Raise it for a crisper, choppier wheel, lower it for smoother.
 - Wheel jogging only works in teleop (manual) mode on a homed machine.
 - In velocity mode LinuxCNC drops any wheel distance more than one stopping
   distance, `max_velocity^2 / (2 * max_acceleration)`, ahead of the commanded
@@ -232,6 +239,8 @@ Tested with an emulated pendant on a pseudo-terminal against the same container,
 the machine on but not homed: MDI rejected before homing, home all reporting
 HOMING then homed and in teleop, an `M0` (as Load probe) holding HOLD for 2 s
 with the request pending, resume, and resume rejected when not paused.
+Fifteen 1 mm detents 80 ms apart moved 13.65 mm at 0.8-21.4 mm/s without the
+filter (`gain` 1) and 15.000 mm at 8.0-16.2 mm/s with it.
 
 ### Tests
 

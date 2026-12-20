@@ -21,6 +21,7 @@ HOME_TIMEOUT_S = 180.0
 HOME_START_S = 2.0
 POLL_S = 0.05
 AXES = "xyz"
+JOG_SUBDIV = 100
 
 
 class LinuxCNCMachine(Machine):
@@ -58,9 +59,9 @@ class LinuxCNCMachine(Machine):
         h = self._hal
         delta = 0 if self._last_counts is None else wrap_s32(counts - self._last_counts)
         self._last_counts = counts
-        h["jog-scale"] = scale_mm
+        h["jog-scale"] = scale_mm / JOG_SUBDIV
         if enabled and 0 <= axis < len(AXES):
-            self._axis_counts[axis] = wrap_s32(self._axis_counts[axis] + delta)
+            self._axis_counts[axis] = wrap_s32(self._axis_counts[axis] + delta * JOG_SUBDIV)
         for i, name in enumerate(AXES):
             h[f"jog-counts-{name}"] = self._axis_counts[i]
 

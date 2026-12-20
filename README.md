@@ -104,7 +104,9 @@ The file:
 - starts the host program and waits for it (`loadusr -Wn`);
 - loads a realtime `watchdog` on the component's `heartbeat`, which turns off
   `axis.L.jog-enable` within 0.1 s if the host program stalls or dies;
-- links `jog-counts` and `jog-scale` for X, Y and Z, and sets velocity mode.
+- smooths the wheel with a realtime `ilowpass` per axis (`znc-lp-x/y/z`), then
+  links `jog-counts` and `jog-scale` for X, Y and Z, and sets velocity mode.
+  Raise the filters' `gain` (0.02) for a crisper wheel, lower it for smoother.
 
 Check for clashes before starting LinuxCNC. Each HAL pin can be linked only
 once, so LinuxCNC refuses to start with a "pin already linked" or "already

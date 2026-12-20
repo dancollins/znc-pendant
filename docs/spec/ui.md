@@ -14,9 +14,23 @@ the rest here is implementation choice.
   DRO on every other page.
 - Tab bar (50 px): Jog, Probe, Zero, Setup.
 
+A panel covers the page body on Jog, Probe and Zero (not Setup) while the
+machine needs attention, with an amber title, a line of detail and one large
+button that needs the dead-man like any command:
+
+- **PAUSED** while LinuxCNC is paused (an `M0`, such as the M6 tool change):
+  the current line text, or `Resume when ready`, and a green Resume button.
+- **NOT HOMED** while online and not every joint is homed: `Turn the machine on
+  first` in ALARM, otherwise `Hold the button to home`, and a blue Home all
+  button.
+- **HOMING** while homing: no button.
+
+While the panel covers the Jog page the wheel does not jog and shows no
+`HOLD BUTTON`.
+
 Released, the top bar is dark with the state text coloured by state. Held,
 the bar fills with the state's colour: blue for IDLE, green for JOG and RUN,
-amber for MDI, PROBE and HOLD, red for ALARM. The tool badge shows the tool in
+amber for MDI, PROBE, HOMING and HOLD, red for ALARM. The tool badge shows the tool in
 the spindle (`T99` after Load probe), amber on dark amber, and is hidden for
 tool 0. The work offset badge (for example `G54`) sits to its left, light on
 grey, and is hidden while a message shows so the message has room.

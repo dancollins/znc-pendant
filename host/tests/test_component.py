@@ -22,7 +22,7 @@ from .fakes import Clock, link
 def rig():
     clock = Clock()
     host_end, pendant_end = link()
-    machine = SimMachine(clock=clock)
+    machine = SimMachine(clock=clock, homed=True)
     comp = Component(host_end, machine, clock=clock)
     pendant = PendantEmulator(pendant_end, first_action_id=40000)
     return clock, comp, pendant, machine, host_end, pendant_end
@@ -259,6 +259,69 @@ def test_load_probe_settings_exits_when_ini_missing():
         load_probe_settings(FakeLinuxCNC, "printnc.ini")
     with pytest.raises(SystemExit, match="INI_FILE_NAME"):
         load_probe_settings(FakeLinuxCNC, None)
+
+
+def test_late_result_reaches_pendant_after_ack(rig):
+    comp, pendant, machine = rig[1], rig[2], rig[3]
+    pendant.state.deadman = True
+    run(rig, 0.1)
+    real_mdi = machine.mdi
+    machine.mdi = lambda request_id, text: None
+    rid = pendant.press(Action.ZERO_ALL)
+    run(rig, 0.1)
+    assert pendant.host.action_ack == rid
+    assert pendant.state.action_id == 0
+    assert pendant.host.action_result == Result.PENDING
+    real_mdi(rid, "G0 X0 Y0")
+    run(rig, 0.1)
+    assert pendant.host.action_result == Result.DONE
+
+
+def test_home_all_then_jog(rig):
+    clock, comp, pendant, machine = rig[0], rig[1], rig[2], rig[3]
+    machine._homed = False
+    pendant.state.deadman = True
+    pendant.state.jog_page = True
+    run(rig, 0.1)
+    assert pendant.host.homed is False
+    pendant.press(Action.ZERO_ALL)
+    run(rig, 0.1)
+    assert pendant.host.action_result == Result.REJECTED
+    pendant.press(Action.HOME_ALL)
+    run(rig, 0.1)
+    assert pendant.host.state == State.HOMING
+    assert pendant.host.homed is False
+    run(rig, 1.6)
+    assert pendant.host.homed is True
+    assert pendant.host.action_result == Result.DONE
+
+
+def test_tool_change_pauses_until_resume(rig):
+    comp, pendant, machine = rig[1], rig[2], rig[3]
+    pendant.state.deadman = True
+    run(rig, 0.1)
+    pendant.press(Action.LOAD_PROBE)
+    run(rig, 0.1)
+    load_id = pendant.host.action_ack
+    assert pendant.host.state == State.HOLD
+    assert pendant.host.action_result == Result.PENDING
+    pendant.press(Action.RESUME)
+    run(rig, 0.1)
+    assert pendant.host.action_ack != load_id
+    assert pendant.host.action_result == Result.DONE
+    assert machine.result(load_id) == Result.DONE
+    run(rig, 0.5)
+    assert pendant.host.state == State.IDLE
+    assert pendant.host.tool == 99
+
+
+def test_resume_rejected_when_not_paused(rig):
+    pendant = rig[2]
+    pendant.state.deadman = True
+    run(rig, 0.1)
+    pendant.press(Action.RESUME)
+    run(rig, 0.1)
+    assert pendant.host.action_result == Result.REJECTED
 
 
 def test_jog_stops_at_soft_limit_and_reports_it(rig):

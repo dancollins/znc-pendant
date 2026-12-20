@@ -53,7 +53,7 @@ Every 10 ms, from the comms thread. Little-endian, 13 bytes.
 | step | u8 | Selected step index |
 | jog_count | s32 | Running total of MPG detents, wrapping |
 | action_id | u16 | Id of the latest one-off request; 0 for none |
-| action | u8 | Request type (zero axis, zero all, go X0 Y0, safe Z, load probe, probe) |
+| action | u8 | Request type (zero axis, zero all, go X0 Y0, safe Z, load probe, probe, home all, resume) |
 | arg | u8 | Request argument (axis, or probe target and mode) |
 
 The UART is interrupt driven. The pendant holds one frame slot: if the previous
@@ -64,15 +64,15 @@ everything available and uses the newest valid host frame.
 Field values: `axis` 0-2 is X, Y, Z. `step` 0-2 is 0.01, 0.1, 1 mm. `action`:
 1 zero axis (`arg` = axis), 2 zero all, 3 go X0 Y0, 4 safe Z, 5 load probe,
 6 probe (`arg` = target | mode << 4; target 0-8 row-major from back-left,
-mode 0 measure, 1 zero). Machine `state`: 0 offline, 1 idle, 2 jog, 3 run,
-4 hold, 5 probe, 6 alarm, 7 MDI. `action_result`: 0 pending, 1 done,
+mode 0 measure, 1 zero), 7 home all, 8 resume. Machine `state`: 0 offline,
+1 idle, 2 jog, 3 run, 4 hold, 5 probe, 6 alarm, 7 MDI, 8 homing. `action_result`: 0 pending, 1 done,
 2 rejected, 3 failed.
 
 ### One-off requests
 
 Everything except the action fields is plain state (dead-man, page, axis, step,
 `jog_count`) and is never acknowledged. Only one-off requests are: zero axis,
-zero all, go X0 Y0, safe Z, load probe and probe.
+zero all, go X0 Y0, safe Z, load probe, probe, home all and resume.
 
 A button press sets a new `action_id` with its `action` and `arg`. The pendant
 repeats them in every frame until the host acknowledges that id; a newer press
@@ -83,13 +83,13 @@ restarted pendant does not repeat ids the host has already handled.
 
 ## Host to pendant
 
-Every 20 ms. Little-endian, 74 bytes.
+Every 20 ms. Little-endian, 75 bytes.
 
 | Field | Type | Meaning |
 |-------|------|---------|
 | type | u8 | Frame type |
 | seq | u8 | Rolling frame counter |
-| state | u8 | Machine state (idle, jog, running, paused, MDI, probing, alarm, offline) |
+| state | u8 | Machine state (idle, jog, running, paused, MDI, probing, homing, alarm, offline) |
 | pos | 3 x s32 | X, Y, Z position in µm |
 | action_ack | u16 | Last `action_id` acted on |
 | action_result | u8 | Result of that request |
@@ -102,6 +102,7 @@ Every 20 ms. Little-endian, 74 bytes.
 | tool | u16 | Tool number |
 | run_time | u32 | Elapsed program time, s |
 | limits | u8 | Axis at a soft limit: bit 2n at min, bit 2n+1 at max, for X, Y, Z |
+| machine | u8 | Bit 0: every joint is homed |
 | page | u8 | Index of the slow page below |
 | page_data | 32 x u8 | Slow page contents |
 
@@ -147,8 +148,8 @@ which the pendant shows as `-- mm`.
   change. The first frame after the link comes up only sets the baseline.
 - `jog-scale` is the selected step in mm, shared by all axes.
 - `host/hal/znc-pendant.hal` connects these to `axis.L.jog-counts` and
-  `axis.L.jog-scale`, with `axis.L.jog-vel-mode` true. Wheel jogging only works
-  in teleop (manual) mode.
+  `axis.L.jog-scale`, with `axis.L.jog-vel-mode` true.
+- Wheel jogging only works in teleop (manual) mode on a homed machine.
 - In velocity mode LinuxCNC drops any wheel distance more than one stopping
   distance, `max_velocity^2 / (2 * max_acceleration)`, ahead of the commanded
   position (`axis_handle_jogwheels()` in `src/emc/motion/axis.c`, 2.9). When
@@ -169,11 +170,27 @@ must merge these lines.
 
 ### Requests
 
-Requests run as MDI through `linuxcnc.command()` on a worker thread, so the loop
-and heartbeat never block. The machine must be on and the interpreter idle, or
-the request is rejected. The worker switches to MDI mode, sends the command,
-reports `pending` until the interpreter is idle again, then reports `done` or
-`failed` and switches back to manual mode so the wheel works again.
+Requests run through `linuxcnc.command()` on a worker thread, so the loop and
+heartbeat never block; a request while the worker is busy is rejected. Most
+are MDI: the machine must be on, homed, not paused and the interpreter idle,
+or the request is rejected. The worker switches to MDI mode, sends the command,
+reports `pending` until the interpreter is idle and not paused, then reports
+`done` or `failed` and switches back to manual mode so the wheel works again.
+While LinuxCNC is paused (an `M0` in an M6 remap) the 600 s timeout does not
+run. An `M0` from MDI sets `task_paused` but leaves `interp_state` idle, so the
+worker checks both; switching mode while paused would end the pause.
+
+Home all switches to manual and joint mode, calls `home(-1)`, waits up to 180 s
+for every joint to home, then switches to teleop so the wheel works. It fails if
+no joint starts homing within 2 s.
+
+Resume does not use the worker, so it works while the paused request is still
+pending: when LinuxCNC is paused it sends `auto(AUTO_RESUME)` and reports
+`done`; otherwise `rejected`.
+
+The component reads the machine's result for the latest request on every
+loop. The pendant stops repeating a request once it is acknowledged, so a
+result that arrives later still reaches it.
 
 | Request | Default MDI |
 |---------|-------------|
@@ -183,6 +200,8 @@ reports `pending` until the interpreter is idle again, then reports `done` or
 | Safe Z | `G53 G0 Z0` |
 | Load probe | `M6 T99` |
 | Probe | `o<znc_probe> call [target] [mode]` (subroutine supplied by the machine config) |
+| Home all | `home(-1)`, not MDI |
+| Resume | `auto(AUTO_RESUME)`, not MDI |
 
 ### Status
 
@@ -198,7 +217,9 @@ counted by the component while the program runs.
 container with the pendant's serial port passed in. It uses the stock `sim/axis`
 millimetre config with `host/hal/znc-pendant.hal` added, a pass-through tool
 change and `host/sim/headless.py` in place of the GUI, which turns the machine
-on, homes it and switches to teleop. LinuxCNC runs as root in the container
+on and leaves it unhomed. Like the PrintNC, M6 is remapped
+(`host/sim/znc_toolchange.ngc`): the built-in tool change, then `M0`, so Load
+probe pauses until Resume. T99 is added to the tool table. LinuxCNC runs as root in the container
 (your user on the host under rootless podman) with `RTAPI_UID` set, because
 setuid `rtapi_app` cannot run as a normal user there.
 
@@ -206,6 +227,11 @@ Tested with the real pendant: per-axis jogging, zero axis, go X0 Y0 and the
 return to manual mode, and the watchdog tripping when the component was frozen
 for 0.3, 5 and 30 s, staying tripped after it resumed, and re-arming on machine
 off and on.
+
+Tested with an emulated pendant on a pseudo-terminal against the same container,
+the machine on but not homed: MDI rejected before homing, home all reporting
+HOMING then homed and in teleop, an `M0` (as Load probe) holding HOLD for 2 s
+with the request pending, resume, and resume rejected when not paused.
 
 ### Tests
 

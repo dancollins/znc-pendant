@@ -24,6 +24,7 @@ enum machine_state
     MACHINE_PROBE,
     MACHINE_ALARM,
     MACHINE_MDI,
+    MACHINE_HOMING,
     MACHINE_STATE_COUNT,
 };
 
@@ -36,6 +37,8 @@ enum action
     ACTION_SAFE_Z,
     ACTION_LOAD_PROBE,
     ACTION_PROBE,
+    ACTION_HOME_ALL,
+    ACTION_RESUME,
 };
 
 enum probe_target
@@ -117,6 +120,7 @@ struct machine_msg
     uint16_t tool;
     uint32_t run_time;
     uint8_t limits;
+    bool homed;
     char file[BUS_TEXT_LEN];
     char line_text[BUS_TEXT_LEN];
     char work_offset[BUS_TEXT_LEN];

@@ -5,8 +5,10 @@
 #include <zephyr/sys/printk.h>
 
 #include "bus/bus.h"
+#include "comms/host_sim.h"
 #include "input/input.h"
 #include "ui.h"
+#include "ui_internal.h"
 
 #define CHUNK 48
 
@@ -98,6 +100,21 @@ void screenshots_run(void)
 
     ui_show_page(UI_PAGE_SETUP);
     shot("11-setup");
+
+    ui_show_page(UI_PAGE_ZERO);
+    ui_send(&(struct request_msg){.action = ACTION_LOAD_PROBE});
+    k_msleep(100);
+    shot("12-paused");
+
+    ui_send(&(struct request_msg){.action = ACTION_RESUME});
+    k_msleep(600);
+    host_sim_unhome();
+    ui_show_page(UI_PAGE_JOG);
+    shot("13-not-homed");
+
+    ui_send(&(struct request_msg){.action = ACTION_HOME_ALL});
+    k_msleep(100);
+    shot("14-homing");
 
     nsi_exit(0);
 }

@@ -8,7 +8,8 @@
 #define WIRE_PENDANT_TYPE 0x11
 #define WIRE_HOST_TYPE 0x21
 #define WIRE_PENDANT_LEN 13
-#define WIRE_HOST_LEN 74
+#define WIRE_HOST_LEN 75
+#define WIRE_MACHINE_HOMED 0x01
 #define WIRE_PAGE_SIZE 32
 #define WIRE_CRC_LEN 2
 #define WIRE_ENCODED_MAX(len) ((len) + WIRE_CRC_LEN + 2)
@@ -53,6 +54,7 @@ struct host_state
     uint16_t tool;
     uint32_t run_time;
     uint8_t limits;
+    uint8_t flags;
     uint8_t page;
     uint8_t page_data[WIRE_PAGE_SIZE];
 };

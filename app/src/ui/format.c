@@ -14,6 +14,7 @@ const char* format_state_name(enum machine_state state)
         [MACHINE_PROBE] = "PROBE",
         [MACHINE_ALARM] = "ALARM",
         [MACHINE_MDI] = "MDI",
+        [MACHINE_HOMING] = "HOMING",
     };
 
     return state < MACHINE_STATE_COUNT ? names[state] : names[MACHINE_OFFLINE];

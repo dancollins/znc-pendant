@@ -17,6 +17,8 @@ log = logging.getLogger("znc_pendant.linuxcnc")
 
 MODE_TIMEOUT_S = 2.0
 MDI_TIMEOUT_S = 600.0
+HOME_TIMEOUT_S = 180.0
+HOME_START_S = 2.0
 POLL_S = 0.05
 AXES = "xyz"
 
@@ -40,6 +42,7 @@ class LinuxCNCMachine(Machine):
 
         self._stat = linuxcnc.stat()
         self._cmd = linuxcnc.command()
+        self._resume_cmd = linuxcnc.command()
         self._beat = False
         self._last_counts: Optional[int] = None
         self._axis_counts = [0] * len(AXES)
@@ -70,6 +73,29 @@ class LinuxCNCMachine(Machine):
         self._hal["heartbeat"] = self._beat
 
     def mdi(self, request_id: int, text: str) -> None:
+        self._start(request_id, self._run_mdi, text)
+
+    def home_all(self, request_id: int) -> None:
+        self._start(request_id, self._run_home)
+
+    def resume(self, request_id: int) -> None:
+        lc = self._lc
+        stat = lc.stat()
+        result = Result.REJECTED
+        try:
+            stat.poll()
+            if stat.task_state == lc.STATE_ON and (
+                stat.task_paused or stat.interp_state == lc.INTERP_PAUSED
+            ):
+                self._resume_cmd.auto(lc.AUTO_RESUME)
+                result = Result.DONE
+        except Exception as exc:
+            log.error("resume failed: %s", exc)
+            result = Result.FAILED
+        with self._lock:
+            self._results[request_id] = result
+
+    def _start(self, request_id: int, target, *args) -> None:
         with self._lock:
             busy = self._worker is not None and self._worker.is_alive()
             if busy:
@@ -77,9 +103,52 @@ class LinuxCNCMachine(Machine):
                 return
             self._results[request_id] = Result.PENDING
             self._worker = threading.Thread(
-                target=self._run_mdi, args=(request_id, text), daemon=True
+                target=target, args=(request_id, *args), daemon=True
             )
             self._worker.start()
+
+    def _run_home(self, request_id: int) -> None:
+        lc = self._lc
+        stat = lc.stat()
+        result = Result.FAILED
+        try:
+            stat.poll()
+            if stat.task_state != lc.STATE_ON or stat.interp_state != lc.INTERP_IDLE:
+                result = Result.REJECTED
+            else:
+                self._set_mode(stat, lc.MODE_MANUAL)
+                self._cmd.teleop_enable(0)
+                self._cmd.wait_complete(MODE_TIMEOUT_S)
+                self._cmd.home(-1)
+                self._cmd.wait_complete(MODE_TIMEOUT_S)
+                result = self._wait_homed(stat)
+                if result == Result.DONE:
+                    self._cmd.teleop_enable(1)
+                    self._cmd.wait_complete(MODE_TIMEOUT_S)
+        except Exception as exc:
+            log.error("home all failed: %s", exc)
+        with self._lock:
+            self._results[request_id] = result
+
+    def _wait_homed(self, stat) -> Result:
+        lc = self._lc
+        start = time.monotonic()
+        while time.monotonic() - start < HOME_TIMEOUT_S:
+            time.sleep(POLL_S)
+            stat.poll()
+            if stat.task_state != lc.STATE_ON:
+                return Result.FAILED
+            if all_homed(stat):
+                return Result.DONE
+            if not any_homing(stat) and time.monotonic() - start > HOME_START_S:
+                return Result.FAILED
+        return Result.FAILED
+
+    def _set_mode(self, stat, mode) -> None:
+        if stat.task_mode != mode:
+            self._cmd.mode(mode)
+            if self._cmd.wait_complete(MODE_TIMEOUT_S) == -1:
+                raise RuntimeError("timed out changing mode")
 
     def result(self, request_id: int) -> Result:
         with self._lock:
@@ -91,7 +160,12 @@ class LinuxCNCMachine(Machine):
         result = Result.FAILED
         try:
             stat.poll()
-            if stat.task_state != lc.STATE_ON or stat.interp_state != lc.INTERP_IDLE:
+            if (
+                stat.task_state != lc.STATE_ON
+                or stat.interp_state != lc.INTERP_IDLE
+                or stat.task_paused
+                or not all_homed(stat)
+            ):
                 result = Result.REJECTED
             else:
                 if stat.task_mode != lc.MODE_MDI:
@@ -115,7 +189,9 @@ class LinuxCNCMachine(Machine):
             stat.poll()
             if stat.task_state != lc.STATE_ON:
                 return Result.FAILED
-            if stat.interp_state == lc.INTERP_IDLE:
+            if stat.task_paused or stat.interp_state == lc.INTERP_PAUSED:
+                deadline = time.monotonic() + MDI_TIMEOUT_S
+            elif stat.interp_state == lc.INTERP_IDLE:
                 return Result.DONE
             time.sleep(POLL_S)
         return Result.FAILED
@@ -149,12 +225,15 @@ class LinuxCNCMachine(Machine):
             work_offset=work_offset_name(s.g5x_index),
             probe=self._probe,
             limits=limit_bits(s),
+            homed=all_homed(s),
         )
 
     def _state(self, s) -> State:
         lc = self._lc
         if s.task_state != lc.STATE_ON:
             return State.ALARM
+        if any_homing(s):
+            return State.HOMING
         if getattr(s, "probing", False):
             return State.PROBE
         if s.interp_state == lc.INTERP_PAUSED or s.task_paused:
@@ -208,6 +287,15 @@ def limit_bits(s) -> int:
         if pos >= axis["max_position_limit"] - LIMIT_EPS_MM:
             bits |= 1 << (2 * i + 1)
     return bits
+
+
+def all_homed(s) -> bool:
+    joints = s.joints
+    return joints > 0 and all(s.homed[i] for i in range(joints))
+
+
+def any_homing(s) -> bool:
+    return any(s.joint[i]["homing"] for i in range(s.joints))
 
 
 def work_offset_name(index: int) -> str:

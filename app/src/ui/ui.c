@@ -9,6 +9,7 @@
 #include "fonts/font_sans_16.h"
 #include "input/input.h"
 #include "pages/pages.h"
+#include "panel.h"
 #include "strip.h"
 #include "theme.h"
 #include "top_bar.h"
@@ -45,6 +46,7 @@ static struct
     int64_t limit_message;
     uint8_t seen_limits;
     int32_t last_detents;
+    bool panel_shown;
     lv_obj_t* pages[UI_PAGE_COUNT];
     lv_obj_t* tabs[UI_PAGE_COUNT];
     lv_obj_t* tab_labels[UI_PAGE_COUNT];
@@ -78,7 +80,7 @@ static void enter_page(enum ui_page page)
             active ? C_ACC : C_TX3,
             0);
     }
-    ui.controls.jog_page = page == UI_PAGE_JOG;
+    ui.controls.jog_page = page == UI_PAGE_JOG && !ui.panel_shown;
     ui.controls_dirty = true;
     ui.redraw = true;
 }
@@ -226,7 +228,7 @@ static void read_input(void)
         ui.controls_dirty = true;
         ui.redraw = true;
     }
-    if (detents != 0 && ui.page == UI_PAGE_JOG) {
+    if (detents != 0 && ui.page == UI_PAGE_JOG && !ui.panel_shown) {
         ui.controls.jog_count =
             (int32_t)((uint32_t)ui.controls.jog_count + (uint32_t)detents);
         ui.controls_dirty = true;
@@ -234,6 +236,7 @@ static void read_input(void)
         check_limit(detents);
     }
     if (input_take_blocked() && ui.page == UI_PAGE_JOG && !offline() &&
+        !ui.panel_shown &&
         k_uptime_get() - ui.blocked_message > BLOCKED_MESSAGE_MS) {
         ui.blocked_message = k_uptime_get();
         ui_message("HOLD BUTTON", UI_MESSAGE_HOLD);
@@ -248,6 +251,18 @@ static void publish_controls(void)
     }
 }
 
+static void update_panel(void)
+{
+    const bool shown = panel_update(&ui.view, ui.page != UI_PAGE_SETUP);
+    const bool jog_page = ui.page == UI_PAGE_JOG && !shown;
+
+    ui.panel_shown = shown;
+    if (ui.controls.jog_page != jog_page) {
+        ui.controls.jog_page = jog_page;
+        ui.controls_dirty = true;
+    }
+}
+
 static void redraw(void)
 {
     if (!ui.redraw) {
@@ -255,6 +270,7 @@ static void redraw(void)
     }
     ui.redraw = false;
     top_bar_update(&ui.view);
+    update_panel();
     strip_update(&ui.view, ui.page == UI_PAGE_JOG);
     jog_page_update(&ui.view);
     probe_page_update(&ui.view);
@@ -286,6 +302,7 @@ void ui_init(void)
     ui.pages[UI_PAGE_PROBE] = probe_page_create(page_box(scr));
     ui.pages[UI_PAGE_ZERO] = zero_page_create(page_box(scr));
     ui.pages[UI_PAGE_SETUP] = setup_page_create(page_box(scr));
+    panel_create(scr);
     strip_create(scr);
     create_tabs(scr);
 

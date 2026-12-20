@@ -129,6 +129,7 @@ static void apply_host(const struct host_state* h)
     m->tool = h->tool;
     m->run_time = h->run_time;
     m->limits = h->limits;
+    m->homed = (h->flags & WIRE_MACHINE_HOMED) != 0;
     if (h->page == WIRE_PAGE_FILE) {
         copy_page(m->file, h->page_data);
     } else if (h->page == WIRE_PAGE_LINE_TEXT) {

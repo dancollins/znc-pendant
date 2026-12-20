@@ -132,7 +132,12 @@ until you switch the machine off and on again.
 
 ### Buttons and MDI
 
-Each button runs one MDI command when the interpreter is idle:
+The pendant shows NOT HOMED with a Home all button until the machine is homed,
+and a Resume button while LinuxCNC is paused, for example at your tool change's
+`M0`.
+
+Each other button runs one MDI command when the machine is homed and the
+interpreter is idle:
 
 | Button | Default MDI |
 |--------|-------------|

@@ -18,6 +18,8 @@ HOST_TYPE = 0x21
 FLAG_DEADMAN = 0x01
 FLAG_JOG_PAGE = 0x02
 
+MACHINE_HOMED = 0x01
+
 STEPS_MM = (0.01, 0.1, 1.0)
 
 
@@ -29,6 +31,8 @@ class Action(IntEnum):
     SAFE_Z = 4
     LOAD_PROBE = 5
     PROBE = 6
+    HOME_ALL = 7
+    RESUME = 8
 
 
 class Result(IntEnum):
@@ -47,6 +51,7 @@ class State(IntEnum):
     PROBE = 5
     ALARM = 6
     MDI = 7
+    HOMING = 8
 
 
 class Page(IntEnum):
@@ -59,7 +64,7 @@ class Page(IntEnum):
 PAGE_COUNT = len(Page)
 
 PENDANT_FMT = struct.Struct("<BBBBBiHBB")
-HOST_FMT = struct.Struct("<BBB3iHBIIHHHHHIBB32s")
+HOST_FMT = struct.Struct("<BBB3iHBIIHHHHHIBBB32s")
 
 
 def crc16(data: bytes, crc: int = 0xFFFF) -> int:
@@ -175,6 +180,7 @@ class HostFrame:
     tool: int = 0
     run_time: int = 0
     limits: int = 0
+    homed: bool = False
     page: int = 0
     page_data: bytes = b""
 
@@ -195,6 +201,7 @@ class HostFrame:
             clamp_u16(self.tool),
             self.run_time & 0xFFFFFFFF,
             self.limits & 0xFF,
+            MACHINE_HOMED if self.homed else 0,
             self.page,
             self.page_data[:PAGE_SIZE].ljust(PAGE_SIZE, b"\x00"),
         )
@@ -217,8 +224,9 @@ class HostFrame:
             tool=v[14],
             run_time=v[15],
             limits=v[16],
-            page=v[17],
-            page_data=v[18],
+            homed=bool(v[17] & MACHINE_HOMED),
+            page=v[18],
+            page_data=v[19],
         )
 
 

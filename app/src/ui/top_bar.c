@@ -59,6 +59,7 @@ static lv_color_t state_color(enum machine_state state)
         case MACHINE_HOLD:
         case MACHINE_PROBE:
         case MACHINE_MDI:
+        case MACHINE_HOMING:
             return C_WARN;
         case MACHINE_ALARM:
             return C_ALARM;

@@ -105,8 +105,9 @@ size_t wire_encode_host(const struct host_state* h, uint8_t* out, size_t cap)
     sys_put_le16(h->tool, &b[34]);
     sys_put_le32(h->run_time, &b[36]);
     b[40] = h->limits;
-    b[41] = h->page;
-    memcpy(&b[42], h->page_data, WIRE_PAGE_SIZE);
+    b[41] = h->flags;
+    b[42] = h->page;
+    memcpy(&b[43], h->page_data, WIRE_PAGE_SIZE);
     return finish(b, WIRE_HOST_LEN, out, cap);
 }
 
@@ -135,8 +136,9 @@ static bool parse_host(const uint8_t* b, size_t len, struct host_state* h)
     h->tool = sys_get_le16(&b[34]);
     h->run_time = sys_get_le32(&b[36]);
     h->limits = b[40];
-    h->page = b[41];
-    memcpy(h->page_data, &b[42], WIRE_PAGE_SIZE);
+    h->flags = b[41];
+    h->page = b[42];
+    memcpy(h->page_data, &b[43], WIRE_PAGE_SIZE);
     return true;
 }
 

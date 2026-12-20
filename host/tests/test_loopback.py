@@ -37,7 +37,7 @@ def test_pty_loopback():
     tty.setraw(master)
     tty.setraw(slave)
     host = SerialTransport(os.ttyname(slave))
-    machine = SimMachine()
+    machine = SimMachine(homed=True)
     comp = Component(host, machine)
     pendant = PendantEmulator(FdTransport(master), first_action_id=777)
     pendant.state.deadman = True

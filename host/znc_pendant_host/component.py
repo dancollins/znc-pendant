@@ -83,6 +83,8 @@ class Component:
         self._update_jog(newest)
         if newest is not None:
             self._update_action(newest)
+        if self._handled_id != 0 and self._handled_result == Result.PENDING:
+            self._handled_result = self._machine.result(self._handled_id)
         self._machine.heartbeat()
 
         if self._next_tx is None or now >= self._next_tx - EPSILON_S:
@@ -124,8 +126,6 @@ class Component:
         if p.action_id == 0 or p.action == Action.NONE:
             return
         if p.action_id == self._handled_id:
-            if self._handled_result == Result.PENDING:
-                self._handled_result = self._machine.result(p.action_id)
             return
         self._handled_id = p.action_id
         text = render(self._commands, p.action, p.arg)
@@ -135,6 +135,14 @@ class Component:
         elif text is None:
             log.warning("request %d rejected: bad action %r arg %d", p.action_id, p.action, p.arg)
             self._handled_result = Result.REJECTED
+        elif p.action == Action.HOME_ALL:
+            log.info("request %d: home all", p.action_id)
+            self._machine.home_all(p.action_id)
+            self._handled_result = self._machine.result(p.action_id)
+        elif p.action == Action.RESUME:
+            log.info("request %d: resume", p.action_id)
+            self._machine.resume(p.action_id)
+            self._handled_result = self._machine.result(p.action_id)
         else:
             log.info("request %d: %s", p.action_id, text)
             self._machine.mdi(p.action_id, text)
@@ -157,6 +165,7 @@ class Component:
             tool=status.tool,
             run_time=status.run_time,
             limits=status.limits,
+            homed=status.homed,
             page=self._page,
             page_data=page_bytes(status, self._page),
         )

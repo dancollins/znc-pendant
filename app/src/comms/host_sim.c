@@ -13,6 +13,7 @@ LOG_MODULE_REGISTER(host_sim, LOG_LEVEL_INF);
 #define JOG_HOLD_MS 300
 #define MDI_MS 300
 #define PROBE_MS 1500
+#define HOME_MS 1500
 #define SAFE_Z_UM 25000
 #define PROBE_TOOL 99
 #define SIM_FILE "bracket-v3.ngc"
@@ -38,6 +39,9 @@ static struct
     int64_t busy_ms;
     int64_t busy_until;
     bool busy_request;
+    bool homed;
+    bool paused;
+    uint16_t paused_id;
     uint8_t seq;
     uint8_t page;
 } sim;
@@ -52,6 +56,7 @@ static void start(const struct pendant_state* p)
     sim.machine_um[AXIS_Z] = 5000;
     sim.last_count = p->jog_count;
     sim.tool = 1;
+    sim.homed = true;
     smf_set_initial(SMF_CTX(&sim), &sim_states[SIM_IDLE]);
 }
 
@@ -101,10 +106,35 @@ static const struct smf_state sim_states[] = {
     [SIM_BUSY] = SMF_CREATE_STATE(busy_entry, busy_run, NULL, NULL, NULL),
 };
 
+void host_sim_unhome(void)
+{
+    sim.homed = false;
+}
+
 static void run_action(const struct pendant_state* p)
 {
     const uint8_t axis = p->arg;
 
+    if (p->action == ACTION_RESUME) {
+        sim.result = sim.paused ? RESULT_DONE : RESULT_REJECTED;
+        if (sim.paused) {
+            LOG_INF("resume");
+            sim.paused = false;
+            busy(MACHINE_MDI, MDI_MS);
+        }
+        return;
+    }
+    if (p->action == ACTION_HOME_ALL) {
+        LOG_INF("home all");
+        sim.homed = true;
+        busy(MACHINE_HOMING, HOME_MS);
+        sim.result = RESULT_DONE;
+        return;
+    }
+    if (!sim.homed || sim.paused) {
+        sim.result = RESULT_REJECTED;
+        return;
+    }
     switch ((enum action)p->action) {
         case ACTION_ZERO_AXIS:
             if (axis >= AXIS_COUNT) {
@@ -130,7 +160,10 @@ static void run_action(const struct pendant_state* p)
         case ACTION_LOAD_PROBE:
             LOG_INF("load probe: M6 T99");
             sim.tool = PROBE_TOOL;
-            break;
+            sim.paused = true;
+            sim.paused_id = p->action_id;
+            sim.result = RESULT_PENDING;
+            return;
         case ACTION_PROBE:
             LOG_INF("probe target %u mode %u", p->arg & 0x0F, p->arg >> 4);
             busy(MACHINE_PROBE, PROBE_MS);
@@ -150,8 +183,8 @@ static void handle(const struct pendant_state* p)
         (int32_t)((uint32_t)p->jog_count - (uint32_t)sim.last_count);
 
     sim.last_count = p->jog_count;
-    if (delta != 0 && p->deadman && p->jog_page && p->axis < AXIS_COUNT &&
-        p->step < JOG_STEP_COUNT) {
+    if (delta != 0 && sim.homed && p->deadman && p->jog_page &&
+        p->axis < AXIS_COUNT && p->step < JOG_STEP_COUNT) {
         sim.machine_um[p->axis] += delta * jog_step_um[p->step];
         busy(MACHINE_JOG, JOG_HOLD_MS);
     }
@@ -178,7 +211,7 @@ void host_sim_exchange(const struct pendant_state* p, struct host_state* h)
 
     *h = (struct host_state){
         .seq = sim.seq++,
-        .state = (uint8_t)sim.reported,
+        .state = (uint8_t)(sim.paused ? MACHINE_HOLD : sim.reported),
         .action_ack = sim.handled_id,
         .action_result = sim.result,
         .feed_override = 100,
@@ -186,6 +219,9 @@ void host_sim_exchange(const struct pendant_state* p, struct host_state* h)
         .tool = sim.tool,
         .page = sim.page,
     };
+    if (sim.homed && sim.reported != MACHINE_HOMING) {
+        h->flags |= WIRE_MACHINE_HOMED;
+    }
     for (int i = 0; i < AXIS_COUNT; i++) {
         h->pos_um[i] = sim.machine_um[i] - sim.offset_um[i];
     }

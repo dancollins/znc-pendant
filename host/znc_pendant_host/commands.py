@@ -20,7 +20,12 @@ def probe_arg(target: int, mode: int) -> int:
     return (target & 0x0F) | ((mode & 0x0F) << 4)
 
 
+BUILT_IN = {Action.HOME_ALL: "home all", Action.RESUME: "resume"}
+
+
 def render(commands: Dict[Action, str], action: Action, arg: int) -> Optional[str]:
+    if action in BUILT_IN:
+        return BUILT_IN[action]
     template = commands.get(action)
     if template is None:
         return None

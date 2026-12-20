@@ -28,6 +28,7 @@ class Status:
     tool: int = 0
     run_time: int = 0
     limits: int = 0
+    homed: bool = False
     file: str = ""
     line_text: str = ""
     work_offset: str = ""
@@ -49,6 +50,14 @@ class Machine(ABC):
 
     @abstractmethod
     def mdi(self, request_id: int, text: str) -> None:
+        ...
+
+    @abstractmethod
+    def home_all(self, request_id: int) -> None:
+        ...
+
+    @abstractmethod
+    def resume(self, request_id: int) -> None:
         ...
 
     @abstractmethod

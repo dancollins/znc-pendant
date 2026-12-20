@@ -17,6 +17,7 @@ START_MACHINE_MM = (-180.0, -300.0, -50.0)
 START_WORK_MM = (123.456, -20.5, 5.0)
 PROGRAM_LINES = 1200
 JOG_SHOW_S = 0.3
+HOME_S = 1.5
 SIM_PROBE = ProbeSettings(along_mm=5.0, depth_mm=5.0, step_out_mm=5.0, max_seek_mm=10.0)
 
 
@@ -40,6 +41,7 @@ class SimMachine(Machine):
         self,
         clock: Callable[[], float] = time.monotonic,
         program: bool = False,
+        homed: bool = False,
     ) -> None:
         self._clock = clock
         self._last = clock()
@@ -52,6 +54,8 @@ class SimMachine(Machine):
         self._busy_state = State.IDLE
         self._results: Dict[int, Result] = {}
         self._program = program
+        self._homed = homed
+        self._paused_id: Optional[int] = None
         self._run_start = clock()
         self.mdi_log = []
         self.heartbeats = 0
@@ -60,7 +64,7 @@ class SimMachine(Machine):
 
     def set_jog(self, counts: int, scale_mm: float, axis: int, enabled: bool) -> None:
         self._advance()
-        if self._counts is not None and enabled and 0 <= axis < 3:
+        if self._counts is not None and enabled and self._homed and 0 <= axis < 3:
             delta = counts - self._counts
             horizon = stop_distance_mm(axis)
             pending = self._pending_mm[axis] + delta * scale_mm
@@ -79,10 +83,35 @@ class SimMachine(Machine):
     def heartbeat(self) -> None:
         self.heartbeats += 1
 
+    def home_all(self, request_id: int) -> None:
+        log.info("home all %d", request_id)
+        self._busy_state = State.HOMING
+        self._busy_until = self._clock() + HOME_S
+        self._homed = True
+        self._results[request_id] = Result.DONE
+
+    def resume(self, request_id: int) -> None:
+        if self._paused_id is None:
+            self._results[request_id] = Result.REJECTED
+            return
+        log.info("resume %d", request_id)
+        self._results[self._paused_id] = Result.DONE
+        self._results[request_id] = Result.DONE
+        self._paused_id = None
+        self._busy_state = State.MDI
+        self._busy_until = self._clock() + 0.3
+
     def mdi(self, request_id: int, text: str) -> None:
         log.info("mdi %d: %s", request_id, text)
+        if not self._homed:
+            log.info("mdi %d: not homed", request_id)
+            self._results[request_id] = Result.REJECTED
+            return
         self.mdi_log.append(text)
         words = text.upper().split()
+        if words and words[0] == "M6":
+            self._paused_id = request_id
+            return
         self._busy_state = State.PROBE if "probe" in text else State.MDI
         self._busy_until = self._clock() + (1.5 if self._busy_state == State.PROBE else 0.3)
         target = list(self._machine_mm)
@@ -113,7 +142,9 @@ class SimMachine(Machine):
         if moving:
             self._last_move = now
         moving = now - self._last_move < JOG_SHOW_S
-        if now < self._busy_until:
+        if self._paused_id is not None:
+            state = State.HOLD
+        elif now < self._busy_until:
             state = self._busy_state
         elif moving:
             state = State.JOG
@@ -137,6 +168,9 @@ class SimMachine(Machine):
             work_offset="G54",
             probe=SIM_PROBE,
             limits=limit_bits(self._machine_mm),
+            homed=self._homed and not (
+                self._busy_state == State.HOMING and now < self._busy_until
+            ),
         )
 
     def _advance(self) -> None:

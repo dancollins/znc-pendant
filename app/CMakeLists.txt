@@ -13,6 +13,7 @@ target_sources(app PRIVATE
   src/comms/wire.c
   src/input/input.c
   src/ui/format.c
+  src/ui/panel.c
   src/ui/strip.c
   src/ui/top_bar.c
   src/ui/ui.c

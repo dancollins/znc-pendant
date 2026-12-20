@@ -7,7 +7,7 @@ import time
 from typing import Dict, List, Optional
 
 from .machine import Machine, Status
-from .protocol import Result, State
+from .protocol import Result, State, wrap_s32
 
 log = logging.getLogger("znc_pendant.linuxcnc")
 
@@ -25,10 +25,9 @@ class LinuxCNCMachine(Machine):
         self._lc = linuxcnc
         self._hal = hal.component(name)
         h = self._hal
-        h.newpin("jog-counts", hal.HAL_S32, hal.HAL_OUT)
-        h.newpin("jog-scale", hal.HAL_FLOAT, hal.HAL_OUT)
         for axis in AXES:
-            h.newpin(f"jog-enable-{axis}", hal.HAL_BIT, hal.HAL_OUT)
+            h.newpin(f"jog-counts-{axis}", hal.HAL_S32, hal.HAL_OUT)
+        h.newpin("jog-scale", hal.HAL_FLOAT, hal.HAL_OUT)
         h.newpin("heartbeat", hal.HAL_BIT, hal.HAL_OUT)
         h.newpin("link-ok", hal.HAL_BIT, hal.HAL_OUT)
         h.newpin("deadman", hal.HAL_BIT, hal.HAL_OUT)
@@ -37,6 +36,8 @@ class LinuxCNCMachine(Machine):
         self._stat = linuxcnc.stat()
         self._cmd = linuxcnc.command()
         self._beat = False
+        self._last_counts: Optional[int] = None
+        self._axis_counts = [0] * len(AXES)
         self._results: Dict[int, Result] = {}
         self._lock = threading.Lock()
         self._worker: Optional[threading.Thread] = None
@@ -47,10 +48,13 @@ class LinuxCNCMachine(Machine):
 
     def set_jog(self, counts: int, scale_mm: float, axis: int, enabled: bool) -> None:
         h = self._hal
-        h["jog-counts"] = counts
+        delta = 0 if self._last_counts is None else wrap_s32(counts - self._last_counts)
+        self._last_counts = counts
         h["jog-scale"] = scale_mm
+        if enabled and 0 <= axis < len(AXES):
+            self._axis_counts[axis] = wrap_s32(self._axis_counts[axis] + delta)
         for i, name in enumerate(AXES):
-            h[f"jog-enable-{name}"] = enabled and i == axis
+            h[f"jog-counts-{name}"] = self._axis_counts[i]
 
     def set_link(self, link_ok: bool, deadman: bool) -> None:
         self._hal["link-ok"] = link_ok

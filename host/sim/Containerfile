@@ -1,0 +1,11 @@
+FROM docker.io/library/debian:trixie
+
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        linuxcnc-uspace linuxcnc-uspace-dev python3-serial procps \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd -m -u 1000 cnc
+
+ENV PATH=/work/host/bin:$PATH RTAPI_UID=1000 RTAPI_FIFO_PATH=/tmp/rtapi_fifo
+WORKDIR /work

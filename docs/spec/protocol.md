@@ -128,23 +128,31 @@ work offset. A full refresh takes a few frames.
 
 ### Jogging
 
-- `jog_count` differences are added to the `jog-counts` output pin. The first
-  frame after the link comes up only sets the baseline.
-- `jog-scale` is the selected step in mm. `jog-enable-x/y/z` is true only for
-  the selected axis, while the link is up, the dead-man is held and the Jog page
-  is shown.
-- `host/hal/znc-pendant.hal` connects these to `axis.L.jog-*` with
-  `axis.L.jog-vel-mode` true, so the axis stops when the wheel stops. Wheel
-  jogging only works in manual mode.
+- Each axis has its own count pin, `jog-counts-x/y/z`. A change in the
+  pendant's `jog_count` is added to the selected axis's pin only while the link
+  is up, the dead-man is held and the Jog page is shown; the other pins do not
+  change. The first frame after the link comes up only sets the baseline.
+- `jog-scale` is the selected step in mm, shared by all axes.
+- `host/hal/znc-pendant.hal` connects these to `axis.L.jog-counts` and
+  `axis.L.jog-scale`, with `axis.L.jog-vel-mode` true. Wheel jogging only works
+  in teleop (manual) mode.
+- In velocity mode LinuxCNC drops any wheel distance more than one stopping
+  distance, `max_velocity^2 / (2 * max_acceleration)`, ahead of the commanded
+  position (`axis_handle_jogwheels()` in `src/emc/motion/axis.c`, 2.9). When
+  the wheel stops, the axis stops within that distance. A step larger than the
+  stopping distance is cut short: on the simulator config (30.48 mm/s,
+  508 mm/s^2, 0.91 mm) six 1 mm detents moved 1.97 mm.
 
 ### Watchdog
 
 The component toggles `heartbeat` on every loop. The stock realtime `watchdog`
-component (timeout 0.1 s) gates each `jog-enable` through an `and2`, so a stalled
-or killed component stops jogging in realtime. The watchdog latches: it re-arms
-on a rising edge of `enable-in`, which the example wires to
-`motion.motion-enabled`, so after a trip the machine must be switched off and on.
-Configs that already load `watchdog` or `and2` must merge these lines.
+component (timeout 0.1 s) drives every `axis.L.jog-enable` from `ok-out`, so a
+stalled or killed component disables wheel jogging in realtime. No other
+realtime component is needed, so the file does not clash with configs that
+already load `and2`. The watchdog latches: it re-arms on a rising edge of
+`enable-in`, which the example wires to `motion.motion-enabled`, so after a trip
+the machine must be switched off and on. Configs that already load `watchdog`
+must merge these lines.
 
 ### Requests
 
@@ -170,6 +178,21 @@ The host frame comes from `linuxcnc.stat()`. Work position is
 `g92_offset`. This follows the AXIS GUI and is not stated in the LinuxCNC docs.
 Program line count and line text come from reading the loaded file. Run time is
 counted by the component while the program runs.
+
+### Simulator
+
+`host/sim/run.sh [port]` runs LinuxCNC 2.9 (Debian trixie packages) in a podman
+container with the pendant's serial port passed in. It uses the stock `sim/axis`
+millimetre config with `host/hal/znc-pendant.hal` added, a pass-through tool
+change and `host/sim/headless.py` in place of the GUI, which turns the machine
+on, homes it and switches to teleop. LinuxCNC runs as root in the container
+(your user on the host under rootless podman) with `RTAPI_UID` set, because
+setuid `rtapi_app` cannot run as a normal user there.
+
+Tested with the real pendant: per-axis jogging, zero axis, go X0 Y0 and the
+return to manual mode, and the watchdog tripping when the component was frozen
+for 0.3, 5 and 30 s, staying tripped after it resumed, and re-arming on machine
+off and on.
 
 ### Tests
 

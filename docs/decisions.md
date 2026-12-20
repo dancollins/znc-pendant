@@ -35,3 +35,4 @@ without discussion.
 | 27 | LinuxCNC does the motion: the pendant sends every wheel step and LinuxCNC turns them into movement, stopping when the wheel stops. | 2026-12-20 |
 | 28 | The protocol is bidirectional, and the host sends the pendant details of the running program. | 2026-12-20 |
 | 29 | Each frame carries the sender's full real-time state, built from live state at every send period, like a HID report. Messages are never queued, and a lost or corrupted frame is simply replaced by the next. | 2026-12-20 |
+| 30 | Wheel jogs use LinuxCNC velocity mode unchanged. LinuxCNC drops wheel distance beyond one stopping distance, which can cut short large steps; that is accepted, and the pendant does not tune `jog-accel-fraction` or limit motion itself. | 2026-12-20 |

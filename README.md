@@ -46,6 +46,12 @@ znc-pendant/host/bin/znc-pendant --backend sim --port /dev/ttyUSB0 -v
 `--backend sim` runs against a simulated machine without LinuxCNC. On a
 LinuxCNC machine, add `host/hal/znc-pendant.hal` to the config's HAL files.
 
+To run the pendant against a real LinuxCNC simulator in podman:
+
+```sh
+znc-pendant/host/sim/run.sh /dev/ttyUSB0
+```
+
 ## Screenshots
 
 ```sh

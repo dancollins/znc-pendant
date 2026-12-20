@@ -1,0 +1,15 @@
+/ {
+	aliases {
+		deadman = &boot_button;
+		mpg = &mpg;
+	};
+
+	mpg: mpg {
+		compatible = "gpio-qdec";
+		gpios = <&gpio0 22 GPIO_PULL_UP>, <&gpio0 27 GPIO_PULL_UP>;
+		steps-per-period = <4>;
+		zephyr,axis = <INPUT_REL_WHEEL>;
+		sample-time-us = <200>;
+		idle-timeout-ms = <200>;
+	};
+};

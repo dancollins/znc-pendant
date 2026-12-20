@@ -19,3 +19,19 @@ without discussion.
 | 11 | The micro-SD slot is unused; its VSPI controller drives the touch controller. | 2026-12-20 |
 | 12 | The project is licensed Apache-2.0, via the `LICENSE` file. Source files carry no licence headers. | 2026-12-20 |
 | 13 | Kconfig `help` text is not a comment and is kept in Kconfig files. | 2026-12-20 |
+| 14 | The UI keeps the palette, layout and DRO of chipmagnet's `pendant-cyd` jog screen. | 2026-12-20 |
+| 15 | Tapping a DRO row selects the jog axis; there are no separate X/Y/Z buttons. | 2026-12-20 |
+| 16 | Jog step sizes are 0.01, 0.1 and 1 mm, shown to the right of the DRO. One turn of the MPG is about 100 mm at the largest step. | 2026-12-20 |
+| 17 | The top bar shows only machine state, link signal and battery icons: no pendant name, no battery percentage, and no second status line. | 2026-12-20 |
+| 18 | A dead-man button must be held for the pendant to send anything to the machine, including stop. Released, the menus still work but nothing is sent. E-stop is on the machine. | 2026-12-20 |
+| 19 | The dead-man is the BOOT button (GPIO0) for now. | 2026-12-20 |
+| 20 | Jogging is by an MPG quadrature encoder on GPIO 22 and 27. There are no other physical keys. | 2026-12-20 |
+| 21 | The pendant talks to the LinuxCNC host over USB, using the CYD's own USB port. ESP-NOW (via an ESP32-C3 SuperMini on the host) is dropped for now. The protocol is not yet defined. | 2026-12-20 |
+| 22 | The UI has a probe menu with a Load probe button that runs `M6 T99` (loads the probe and touches it off on the toolsetter). | 2026-12-20 |
+| 23 | Probe targets are the 4 sides, 4 corners and top face of the stock. | 2026-12-20 |
+| 24 | Each probe can either measure or zero (set the work offset). | 2026-12-20 |
+| 25 | The firmware has three contexts: the encoder (input thread, highest), a comms thread that syncs with LinuxCNC, and the UI at the lowest priority with guaranteed runtime. | 2026-12-20 |
+| 26 | The link is UART0 through the CYD's CH340 USB-serial chip. | 2026-12-20 |
+| 27 | LinuxCNC does the motion: the pendant sends every wheel step and LinuxCNC turns them into movement, stopping when the wheel stops. | 2026-12-20 |
+| 28 | The protocol is bidirectional, and the host sends the pendant details of the running program. | 2026-12-20 |
+| 29 | Each frame carries the sender's full real-time state, built from live state at every send period, like a HID report. Messages are never queued, and a lost or corrupted frame is simply replaced by the next. | 2026-12-20 |

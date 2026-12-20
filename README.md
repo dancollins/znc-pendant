@@ -23,10 +23,22 @@ Target is a Sunton ESP32-2432S028R "Cheap Yellow Display" (board `cyd`, defined 
 `boards/sunton/cyd`).
 
 ```sh
+pip install -r znc-pendant/scripts/requirements-build.txt
 west build -b cyd/esp32/procpu znc-pendant/app
 west flash
 west espressif monitor
 ```
+
+Fonts are generated at build time from `app/fonts` with Pillow.
+
+## Screenshots
+
+```sh
+west build -b native_sim/native/64 znc-pendant/app -d build-sim
+python znc-pendant/scripts/screenshots.py
+```
+
+This writes PNGs of each screen to `docs/screenshots/`.
 
 ## Lint
 

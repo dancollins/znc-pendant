@@ -1,0 +1,20 @@
+/ {
+	chosen {
+		zephyr,display = &dummy_dc;
+		/delete-property/ zephyr,touch;
+	};
+
+	dummy_dc: dummy_dc {
+		compatible = "zephyr,dummy-dc";
+		width = <240>;
+		height = <320>;
+	};
+};
+
+&sdl_dc {
+	status = "disabled";
+};
+
+&input_sdl_touch {
+	status = "disabled";
+};

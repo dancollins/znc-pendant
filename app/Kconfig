@@ -6,4 +6,14 @@ config APP_TOUCH_RAW
 	  samples on the console while PENIRQ is asserted. Use with
 	  touch-raw.conf for calibration.
 
+config APP_SCREENSHOTS
+	bool "Render each UI screen to the console and exit"
+	depends on BOARD_NATIVE_SIM
+	select LV_USE_SNAPSHOT
+	select BASE64
+	help
+	  Steps the UI through a fixed set of states on native_sim and prints
+	  each screen as base64 RGB888 between SHOT-BEGIN and SHOT-END lines.
+	  scripts/screenshots.py turns the output into PNG files.
+
 source "Kconfig.zephyr"

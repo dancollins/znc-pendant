@@ -16,6 +16,7 @@
 #define BADGE_H 18
 #define BADGE_PAD 6
 #define TEXT_GAP 4
+#define BADGE_GAP 4
 #define MESSAGE_MS 1500
 
 enum bar_state
@@ -24,13 +25,19 @@ enum bar_state
     BAR_MESSAGE,
 };
 
+struct badge
+{
+    lv_obj_t* box;
+    lv_obj_t* text;
+};
+
 static struct
 {
     struct smf_ctx ctx;
     lv_obj_t* box;
     lv_obj_t* text;
-    lv_obj_t* badge;
-    lv_obj_t* badge_text;
+    struct badge tool;
+    struct badge wcs;
     struct battery_symbol battery;
     struct ui_view view;
     const char* pending;
@@ -84,20 +91,60 @@ static lv_color_t held_text(enum machine_state state)
     }
 }
 
+static int32_t right_width(void)
+{
+    int32_t w = 0;
+
+    if (!lv_obj_is_hidden(bar.tool.box)) {
+        w += lv_obj_get_width(bar.tool.box);
+    }
+    if (!lv_obj_is_hidden(bar.wcs.box)) {
+        w += lv_obj_get_width(bar.wcs.box) + (w > 0 ? BADGE_GAP : 0);
+    }
+    return w;
+}
+
+static int32_t left_width(void)
+{
+    return lv_obj_is_hidden(bar.battery.body) ? 0 : BATTERY_SYMBOL_W;
+}
+
+static bool try_font(const lv_font_t* font, int32_t room)
+{
+    lv_obj_set_style_text_font(bar.text, font, 0);
+    lv_obj_update_layout(bar.text);
+    return lv_obj_get_width(bar.text) <= room;
+}
+
 static void set_text(const char* text, lv_color_t color)
 {
-    const int32_t badge_w =
-        lv_obj_is_hidden(bar.badge) ? 0 : lv_obj_get_width(bar.badge) + MARGIN;
-    const int32_t room = UI_W - 2 * (MARGIN + badge_w + TEXT_GAP);
+    static const lv_font_t* const fonts[] = {
+        &font_sans_20,
+        &font_sans_16,
+        &font_sans_14,
+    };
+    const int32_t left = MARGIN + left_width() + TEXT_GAP;
+    const int32_t right = MARGIN + right_width() + TEXT_GAP;
+    const int32_t side = MAX(left, right);
 
     lv_label_set_text(bar.text, text);
     lv_obj_set_style_text_color(bar.text, color, 0);
-    lv_obj_set_style_text_font(bar.text, &font_sans_20, 0);
-    lv_obj_update_layout(bar.text);
-    if (lv_obj_get_width(bar.text) > room) {
-        lv_obj_set_style_text_font(bar.text, &font_sans_16, 0);
+    for (size_t i = 0; i < ARRAY_SIZE(fonts); i++) {
+        if (try_font(fonts[i], UI_W - 2 * side)) {
+            lv_obj_center(bar.text);
+            return;
+        }
     }
-    lv_obj_center(bar.text);
+    for (size_t i = 0; i < ARRAY_SIZE(fonts); i++) {
+        if (try_font(fonts[i], UI_W - left - right)) {
+            break;
+        }
+    }
+    lv_obj_align(
+        bar.text,
+        LV_ALIGN_LEFT_MID,
+        left + (UI_W - left - right - lv_obj_get_width(bar.text)) / 2,
+        0);
 }
 
 static void set_background(lv_color_t bg, bool rule)
@@ -106,30 +153,53 @@ static void set_background(lv_color_t bg, bool rule)
     ui_style_outline(bar.box, C_S4, rule ? 1 : 0);
 }
 
-static void set_badge(uint16_t tool, bool on_colour)
+static void set_badge(
+    struct badge* b,
+    const char* text,
+    int32_t right,
+    lv_color_t fill,
+    lv_color_t ink)
 {
-    char text[8];
-
-    lv_obj_set_hidden(bar.badge, tool == 0);
-    if (tool == 0) {
+    lv_obj_set_hidden(b->box, text[0] == '\0');
+    if (text[0] == '\0') {
         return;
     }
-    snprintf(text, sizeof(text), "T%u", tool);
-    lv_label_set_text(bar.badge_text, text);
-    lv_obj_update_layout(bar.badge_text);
-    lv_obj_set_width(
-        bar.badge,
-        lv_obj_get_width(bar.badge_text) + 2 * BADGE_PAD);
-    lv_obj_align(bar.badge, LV_ALIGN_RIGHT_MID, -MARGIN, 0);
-    lv_obj_center(bar.badge_text);
-    ui_style_fill(bar.badge, on_colour ? C_BG : C_WARN_BG);
+    lv_label_set_text(b->text, text);
+    lv_obj_set_style_text_color(b->text, ink, 0);
+    lv_obj_update_layout(b->text);
+    lv_obj_set_width(b->box, lv_obj_get_width(b->text) + 2 * BADGE_PAD);
+    lv_obj_align(b->box, LV_ALIGN_RIGHT_MID, -right, 0);
+    lv_obj_center(b->text);
+    ui_style_fill(b->box, fill);
+}
+
+static void set_badges(bool on_colour, bool show_wcs)
+{
+    const struct machine_msg* m = &bar.view.machine;
+    char tool[8] = "";
+    int32_t right = MARGIN;
+
+    if (m->tool != 0) {
+        snprintf(tool, sizeof(tool), "T%u", m->tool);
+    }
+    set_badge(&bar.tool, tool, right, on_colour ? C_BG : C_WARN_BG, C_WARN);
+    if (!lv_obj_is_hidden(bar.tool.box)) {
+        right += lv_obj_get_width(bar.tool.box) + BADGE_GAP;
+    }
+    set_badge(
+        &bar.wcs,
+        show_wcs ? m->work_offset : "",
+        right,
+        on_colour ? C_BG : C_S4,
+        C_TX);
 }
 
 static void show_normal(void)
 {
     const struct ui_view* v = &bar.view;
 
-    set_badge(v->machine.tool, v->deadman);
+    battery_set(&bar.battery, v->battery_pct);
+    set_badges(v->deadman, true);
     if (v->deadman) {
         set_background(held_fill(v->machine.state), false);
         set_text(
@@ -141,7 +211,6 @@ static void show_normal(void)
             format_state_name(v->machine.state),
             state_color(v->machine.state));
     }
-    battery_set(&bar.battery, v->battery_pct);
 }
 
 static void normal_entry(void* obj)
@@ -164,7 +233,7 @@ static void message_entry(void* obj)
     const bool alarm = bar.pending_kind == UI_MESSAGE_ALARM;
 
     ARG_UNUSED(obj);
-    set_badge(bar.view.machine.tool, true);
+    set_badges(true, false);
     set_background(alarm ? C_ALARM : C_WARN, false);
     set_text(bar.pending, C_BG);
     bar.kind = bar.pending_kind;
@@ -190,6 +259,14 @@ static const struct smf_state bar_states[] = {
         SMF_CREATE_STATE(message_entry, message_run, NULL, NULL, NULL),
 };
 
+static void create_badge(struct badge* b)
+{
+    b->box = ui_box(bar.box, 0, 0, BADGE_H, BADGE_H);
+    lv_obj_set_style_radius(b->box, 5, 0);
+    b->text = ui_label(b->box, &font_sans_14, C_TX, "");
+    lv_obj_set_hidden(b->box, true);
+}
+
 void top_bar_create(lv_obj_t* parent)
 {
     bar.box = ui_box(parent, 0, 0, UI_W, UI_BAR_H);
@@ -201,9 +278,8 @@ void top_bar_create(lv_obj_t* parent)
         MARGIN,
         (UI_BAR_H - BATTERY_SYMBOL_H) / 2);
 
-    bar.badge = ui_box(bar.box, 0, 0, BADGE_H, BADGE_H);
-    lv_obj_set_style_radius(bar.badge, 5, 0);
-    bar.badge_text = ui_label(bar.badge, &font_sans_14, C_WARN, "");
+    create_badge(&bar.wcs);
+    create_badge(&bar.tool);
 
     bar.text = ui_label(bar.box, &font_sans_20, C_TX, "");
     bar.view.battery_pct = BATTERY_NONE;
@@ -216,7 +292,7 @@ void top_bar_update(const struct ui_view* v)
     if (smf_get_current_leaf_state(SMF_CTX(&bar)) == &bar_states[BAR_NORMAL]) {
         show_normal();
     } else {
-        set_badge(v->machine.tool, true);
+        set_badges(true, false);
     }
 }
 

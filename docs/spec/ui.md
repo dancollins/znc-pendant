@@ -8,7 +8,7 @@ the rest here is implementation choice.
 ## Layout
 
 - Top bar (32 px): battery on the left (hidden when there is no battery
-  reading), machine state centred, tool badge on the right.
+  reading), machine state centred, work offset and tool badges on the right.
 - Page body (228x190 at 6, 38).
 - Strip (28 px) above the tabs: the loaded file name on the Jog page, a mini
   DRO on every other page.
@@ -18,7 +18,8 @@ Released, the top bar is dark with the state text coloured by state. Held,
 the bar fills with the state's colour: blue for IDLE, green for JOG and RUN,
 amber for MDI, PROBE and HOLD, red for ALARM. The tool badge shows the tool in
 the spindle (`T99` after Load probe), amber on dark amber, and is hidden for
-tool 0.
+tool 0. The work offset badge (for example `G54`) sits to its left, light on
+grey, and is hidden while a message shows so the message has room.
 
 Messages replace the state in the top bar for 1.5 s, at the same bar height;
 text too wide for 20 px drops to 16 px. `HOLD BUTTON`, `BUSY` and

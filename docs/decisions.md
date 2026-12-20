@@ -56,3 +56,4 @@ without discussion.
 | 48 | The Jog DRO rows do not change with the dead-man; only the selection is shown. | 2026-12-20 |
 | 49 | The host frame reports which axes are at a soft limit, and the top bar says so (for example `X+ LIMIT`) when a jog reaches or pushes into one. | 2026-12-20 |
 | 50 | The simulated machine uses the PrintNC's INI values (speeds, accelerations, soft limits, probe distances). | 2026-12-20 |
+| 51 | The active work offset (for example `G54`) shows next to the tool badge; the pendant cannot change it yet. | 2026-12-20 |

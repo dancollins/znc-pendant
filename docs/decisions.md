@@ -58,3 +58,4 @@ without discussion.
 | 50 | The simulated machine uses the PrintNC's INI values (speeds, accelerations, soft limits, probe distances). | 2026-12-20 |
 | 51 | The active work offset (for example `G54`) shows next to the tool badge; the pendant cannot change it yet. | 2026-12-20 |
 | 52 | The Setup page shows the firmware as its short git hash, with `+` for uncommitted changes. | 2026-12-20 |
+| 53 | Fonts are rasterised unhinted with kerning, and sans text uses proportional digits; the monospace DRO keeps tabular digits. | 2026-12-20 |

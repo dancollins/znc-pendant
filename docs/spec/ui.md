@@ -74,7 +74,13 @@ the build regenerates it every time.
 
 Noto Sans and Noto Sans Mono variable fonts (SIL OFL 1.1, `app/src/ui/fonts/OFL.txt`)
 are rasterised at build time by `scripts/gen_font.py` into LVGL 4 bpp fonts,
-ASCII only:
+ASCII only. Glyphs are rendered unhinted at 4x and scaled down, each centred
+in its advance rounded to whole pixels (LVGL places glyphs on whole pixels), and
+the font's own kerning pairs of a quarter pixel or more go into a kerning table.
+FreeType's hinting is avoided because at these sizes it snaps each glyph's stems
+independently and leaves uneven gaps. The sans fonts use proportional digits
+(the OpenType `pnum` feature); the mono fonts keep tabular digits so the DROs
+line up. The generator needs Pillow built with libraqm.
 
 | Font | Face | Size | Weight |
 |------|------|------|--------|

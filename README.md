@@ -35,7 +35,122 @@ The normal build uses the USB serial port for the LinuxCNC link only, so
 there is no console. For logs and the simulated host, build with
 `-- -DEXTRA_CONF_FILE=debug.conf -DEXTRA_DTC_OVERLAY_FILE=debug.overlay`.
 
-## LinuxCNC component
+## Installing on LinuxCNC
+
+The pendant talks to a small Python program on the LinuxCNC PC, which shows up
+in HAL as the `znc-pendant` component. It drives the axis jog-wheel pins and
+runs the pendant's buttons as MDI. Tested against LinuxCNC 2.9.
+
+### 1. Flash the pendant
+
+Flash the firmware from your build machine first (see [Build / flash](#build--flash)).
+The Setup page shows the firmware's git hash.
+
+### 2. Install the host program
+
+On the LinuxCNC PC, as the user that runs LinuxCNC:
+
+```sh
+sudo apt install python3-serial git
+git clone https://github.com/dancollins/znc-pendant.git ~/znc-pendant
+sudo ln -s ~/znc-pendant/host/bin/znc-pendant /usr/local/bin/znc-pendant
+sudo usermod -aG dialout $USER
+```
+
+Log out and back in so the `dialout` group applies. The host needs only
+`host/` from the repo and the `hal` and `linuxcnc` modules that LinuxCNC
+installs; no west or Zephyr.
+
+To update later, run `git -C ~/znc-pendant pull` and restart LinuxCNC.
+
+### 3. Find the serial port
+
+Plug the pendant in and run:
+
+```sh
+ls -l /dev/serial/by-id/
+```
+
+The CYD's CH340 shows up as something like `usb-1a86_USB_Serial-if00-port0`.
+Use that `/dev/serial/by-id/...` path rather than `/dev/ttyUSB0`, which can
+change between boots. Check the link before involving LinuxCNC:
+
+```sh
+znc-pendant --backend sim --port /dev/serial/by-id/<your-port> -v
+```
+
+The pendant's top bar should leave OFFLINE. Stop it with Ctrl-C.
+
+### 4. Add the HAL file
+
+Copy the HAL file into your machine config folder (next to the `.ini`):
+
+```sh
+cp ~/znc-pendant/host/hal/znc-pendant.hal ~/linuxcnc/configs/<machine>/
+```
+
+Edit the `--port` on its `loadusr` line to the by-id path from step 3. Then add
+it to the `[HAL]` section of your `.ini`, after the existing `HALFILE` lines
+(it needs `servo-thread` and the `axis.*` pins to exist):
+
+```ini
+[HAL]
+HALFILE = <your existing files>.hal
+HALFILE = znc-pendant.hal
+```
+
+The file:
+
+- starts the host program and waits for it (`loadusr -Wn`);
+- loads a realtime `watchdog` on the component's `heartbeat`, which turns off
+  `axis.L.jog-enable` within 0.1 s if the host program stalls or dies;
+- links `jog-counts` and `jog-scale` for X, Y and Z, and sets velocity mode.
+
+Check for clashes before starting LinuxCNC. Each HAL pin can be linked only
+once, so LinuxCNC refuses to start with a "pin already linked" or "already
+loaded" error if:
+
+- another file (an MPG, a gamepad file such as `xbox.hal`) already links
+  `axis.L.jog-counts`, `jog-scale`, `jog-enable` or `jog-vel-mode`; or
+- the config already loads `watchdog`.
+
+Search with `grep -n "jog-\|watchdog" ~/linuxcnc/configs/<machine>/*.hal` and
+merge or remove the clashing lines.
+
+### 5. Try it
+
+1. Start LinuxCNC with the pendant plugged in. The host opens the port at start
+   up, so plug it in first; after unplugging it, restart LinuxCNC.
+2. Check the component is there: `halcmd show pin znc-pendant`.
+3. Take the machine out of E-stop, switch it on and home it. The wheel only
+   jogs in manual (teleop) mode on a homed machine.
+4. Hold the dead-man (BOOT) button and turn the wheel. Nothing is sent without
+   it held, including button presses.
+
+If the watchdog trips (the host was stopped or stalled), the wheel stays off
+until you switch the machine off and on again.
+
+### Buttons and MDI
+
+Each button runs one MDI command when the interpreter is idle:
+
+| Button | Default MDI |
+|--------|-------------|
+| Zero axis | `G10 L20 P0 X0` (Y0, Z0) |
+| Zero all | `G10 L20 P0 X0 Y0 Z0` |
+| Go X0 Y0 | `G0 X0 Y0` (a rapid at the current Z) |
+| Safe Z | `G53 G0 Z0` |
+| Load probe | `M6 T99` (runs your M6 remap, so the machine moves) |
+| Probe | `o<znc_probe> call [target] [mode]` (placeholder, not yet written) |
+
+Override any of them on the `loadusr` line with `--command ACTION=MDI`, for
+example `--command "SAFE_Z=G53 G0 Z-5"`. Action names are `ZERO_AXIS`,
+`ZERO_ALL`, `GOTO_XY0`, `SAFE_Z`, `LOAD_PROBE` and `PROBE`.
+
+Probe depths and distances on the Probe page come from your `.ini`'s
+`[PROBE]` section (`ALONG`, `DEPTH`, `TOLERANCE`, `MAX_SEEK`).
+
+## Host development
 
 ```sh
 pip install -r znc-pendant/scripts/requirements-host.txt
@@ -43,10 +158,8 @@ znc-pendant/host/bin/znc-pendant --backend sim --port /dev/ttyUSB0 -v
 (cd znc-pendant/host && python -m pytest)
 ```
 
-`--backend sim` runs against a simulated machine without LinuxCNC. On a
-LinuxCNC machine, add `host/hal/znc-pendant.hal` to the config's HAL files.
-
-To run the pendant against a real LinuxCNC simulator in podman:
+`--backend sim` runs against a simulated machine without LinuxCNC. To run the
+pendant against a real LinuxCNC simulator in podman:
 
 ```sh
 znc-pendant/host/sim/run.sh /dev/ttyUSB0

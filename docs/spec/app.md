@@ -65,6 +65,11 @@ request in every frame until the host acknowledges its id. The host acts on it
 only if the dead-man flag is set in the same frame. A `rejected` or `failed`
 result for the UI's latest request shows in the top bar.
 
+While the link is down `ui_send()` drops every press without a message, and the
+wheel shows no `HOLD BUTTON`. When the link goes down, comms also drops the
+request it was sending, so nothing pressed before or during an outage runs when
+the link comes back.
+
 Jogging is state, not a command: the frame carries the running detent count,
 the selected axis and step, the dead-man and whether the Jog page is shown.
 

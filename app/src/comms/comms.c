@@ -36,6 +36,7 @@ static struct
     struct host_state host;
     struct machine_msg machine;
     struct wire_decoder decoder;
+    uint16_t dropped_id;
 } comms;
 
 static const struct smf_state link_states[];
@@ -71,7 +72,8 @@ static void build_state(struct pendant_state* p)
         .step = c.step,
         .jog_count = c.jog_count,
     };
-    if (r.id != 0 && r.action != ACTION_NONE && r.id != comms.machine.ack_id) {
+    if (r.id != 0 && r.action != ACTION_NONE && r.id != comms.machine.ack_id &&
+        r.id != comms.dropped_id) {
         p->action_id = r.id;
         p->action = (uint8_t)r.action;
         p->arg = request_arg(&r);
@@ -152,7 +154,11 @@ static void publish(void)
 
 static void down_entry(void* obj)
 {
+    struct request_msg r;
+
     ARG_UNUSED(obj);
+    zbus_chan_read(&request_chan, &r, K_FOREVER);
+    comms.dropped_id = r.id;
     comms.machine.link = false;
     comms.machine.state = MACHINE_OFFLINE;
     publish();

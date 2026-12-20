@@ -153,6 +153,11 @@ static lv_obj_t* page_box(lv_obj_t* scr)
     return ui_box(scr, UI_BODY_X, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
 }
 
+static bool offline(void)
+{
+    return !ui.view.machine.link || ui.view.machine.state == MACHINE_OFFLINE;
+}
+
 static void check_limit(int32_t detents)
 {
     static const char* const names[AXIS_COUNT][2] = {
@@ -228,7 +233,7 @@ static void read_input(void)
         ui.last_detents = detents;
         check_limit(detents);
     }
-    if (input_take_blocked() && ui.page == UI_PAGE_JOG &&
+    if (input_take_blocked() && ui.page == UI_PAGE_JOG && !offline() &&
         k_uptime_get() - ui.blocked_message > BLOCKED_MESSAGE_MS) {
         ui.blocked_message = k_uptime_get();
         ui_message("HOLD BUTTON", UI_MESSAGE_HOLD);
@@ -345,6 +350,9 @@ void ui_send(const struct request_msg* request)
 {
     struct request_msg r = *request;
 
+    if (offline()) {
+        return;
+    }
     if (!input_deadman_held()) {
         ui_message("HOLD BUTTON", UI_MESSAGE_HOLD);
         return;

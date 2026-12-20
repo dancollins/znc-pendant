@@ -59,3 +59,4 @@ without discussion.
 | 51 | The active work offset (for example `G54`) shows next to the tool badge; the pendant cannot change it yet. | 2026-12-20 |
 | 52 | The Setup page shows the firmware as its short git hash, with `+` for uncommitted changes. | 2026-12-20 |
 | 53 | Fonts are rasterised unhinted with kerning, and sans text uses proportional digits; the monospace DRO keeps tabular digits. | 2026-12-20 |
+| 54 | While offline the pendant shows no `HOLD BUTTON` and drops every command; a request still pending when the link drops is never sent after it returns. | 2026-12-20 |

@@ -8,17 +8,15 @@
 enum setup_row
 {
     ROW_LINK,
-    ROW_DEADMAN,
     ROW_UNITS,
     ROW_FIRMWARE,
     ROW_COUNT,
 };
 
-#define ROW_H ((UI_BODY_H - (ROW_COUNT - 1) * UI_GAP) / ROW_COUNT)
+#define ROW_H 44
 
 static const char* const titles[ROW_COUNT] = {
     "Link",
-    "Dead-man",
     "Units",
     "Firmware",
 };
@@ -52,12 +50,4 @@ void setup_page_update(const struct ui_view* v)
 
     lv_label_set_text(values[ROW_LINK], link ? "Connected" : "Not connected");
     lv_obj_set_style_text_color(values[ROW_LINK], link ? C_OK : C_TX3, 0);
-
-    lv_label_set_text(
-        values[ROW_DEADMAN],
-        v->deadman ? "Held: live" : "Released: safe");
-    lv_obj_set_style_text_color(
-        values[ROW_DEADMAN],
-        v->deadman ? C_ACC : C_TX3,
-        0);
 }

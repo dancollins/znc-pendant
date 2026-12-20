@@ -32,3 +32,14 @@ target_sources_ifdef(CONFIG_APP_TOUCH_RAW app PRIVATE src/input/touch_raw.c)
 target_sources_ifdef(CONFIG_APP_SCREENSHOTS app PRIVATE src/ui/screenshots.c)
 
 include(src/ui/fonts/fonts.cmake)
+
+set(git_version_h ${CMAKE_CURRENT_BINARY_DIR}/generated/git_version.h)
+add_custom_target(git_version
+  COMMAND ${CMAKE_COMMAND}
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR}
+    -DOUT=${git_version_h}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/git_version.cmake
+  BYPRODUCTS ${git_version_h}
+)
+add_dependencies(app git_version)
+target_include_directories(app PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)

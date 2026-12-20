@@ -53,7 +53,9 @@ greyed until a target is selected.
 **Zero.** Zero X, Zero Y, Zero Z, Zero all, Go X0 Y0, Safe Z, all alike: every
 command needs the dead-man.
 
-**Setup.** Read-only rows: link, dead-man, units, firmware.
+**Setup.** Read-only rows: link, dead-man, units, firmware. Firmware is the
+short git hash the build came from, with `+` when it had uncommitted changes;
+the build regenerates it every time.
 
 ## Colours
 

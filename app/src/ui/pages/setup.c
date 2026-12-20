@@ -1,3 +1,5 @@
+#include <git_version.h>
+
 #include "pages.h"
 #include "ui/fonts/font_sans_16.h"
 #include "ui/theme.h"
@@ -40,7 +42,7 @@ lv_obj_t* setup_page_create(lv_obj_t* parent)
     }
 
     lv_label_set_text(values[ROW_UNITS], "mm");
-    lv_label_set_text(values[ROW_FIRMWARE], "dev");
+    lv_label_set_text(values[ROW_FIRMWARE], APP_GIT_VERSION);
     return parent;
 }
 

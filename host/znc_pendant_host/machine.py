@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import List
+from typing import Callable, List, Optional
 
-from .protocol import Result, State
+from .protocol import MessageKind, Result, State
 
 
 @dataclass
@@ -13,6 +14,52 @@ class ProbeSettings:
     depth_mm: float = 0.0
     step_out_mm: float = 0.0
     max_seek_mm: float = 0.0
+
+
+INI_REF = re.compile(r"\[([A-Za-z0-9_]+)\]([A-Za-z0-9_]+)")
+MM = "mm"
+MM_MIN = "mm/min"
+INI_UNITS = {
+    ("PROBE", "MAX_SEEK"): MM,
+    ("PROBE", "MAX_SPREAD"): MM,
+    ("PROBE", "RELEASE"): MM,
+    ("PROBE", "BACKOFF"): MM,
+    ("PROBE", "DEPTH"): MM,
+    ("PROBE", "TOLERANCE"): MM,
+    ("PROBE", "ALONG"): MM,
+    ("PROBE", "FAST_FEED"): MM_MIN,
+    ("PROBE", "SLOW_FEED"): MM_MIN,
+    ("PROBE", "MOVE_FEED"): MM_MIN,
+    ("TOOLSENSOR", "X"): MM,
+    ("TOOLSENSOR", "Y"): MM,
+    ("TOOLSENSOR", "Z_LIMIT"): MM,
+    ("TOOLSENSOR", "PROBE_CHECK"): MM,
+    ("TOOLSENSOR", "TLO_CORRECTION"): MM,
+    ("TOOLSENSOR", "FAST_FEED"): MM_MIN,
+    ("TOOLSENSOR", "SLOW_FEED"): MM_MIN,
+    ("TOOLSENSOR", "BLAST_TIME"): "s",
+    ("CHANGE_POSITION", "X"): MM,
+    ("CHANGE_POSITION", "Y"): MM,
+    ("CHANGE_POSITION", "SPINDLE_STOP_DWELL"): "s",
+}
+
+
+def fill_ini(text: str, find: Callable[[str, str], Optional[str]]) -> str:
+    def value(match: re.Match) -> str:
+        section, key = match.group(1).upper(), match.group(2).upper()
+        found = find(section, key)
+        if not found or not found.strip():
+            return match.group(0)
+        unit = INI_UNITS.get((section, key))
+        return f"{found.strip()} {unit}" if unit else found.strip()
+
+    return INI_REF.sub(value, text)
+
+
+@dataclass
+class Message:
+    kind: MessageKind
+    text: str
 
 
 @dataclass
@@ -32,6 +79,7 @@ class Status:
     file: str = ""
     line_text: str = ""
     work_offset: str = ""
+    prompt: str = ""
     probe: ProbeSettings = field(default_factory=ProbeSettings)
 
 
@@ -67,6 +115,9 @@ class Machine(ABC):
     @abstractmethod
     def status(self) -> Status:
         ...
+
+    def messages(self) -> List[Message]:
+        return []
 
     def close(self) -> None:
         pass

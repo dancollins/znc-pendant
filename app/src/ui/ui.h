@@ -23,5 +23,6 @@ void ui_show_page(enum ui_page page);
 void ui_select_axis(enum axis axis);
 void ui_select_step(uint8_t step);
 void ui_probe_select(int target);
+void ui_tap_popup(void);
 
 #endif

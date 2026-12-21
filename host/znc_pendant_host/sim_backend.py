@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
-from .machine import Machine, ProbeSettings, Status
-from .protocol import Result, State
+from .machine import Machine, Message, ProbeSettings, Status, fill_ini
+from .protocol import MessageKind, Result, State
 
 log = logging.getLogger("znc_pendant.sim")
 
@@ -18,7 +19,21 @@ START_WORK_MM = (123.456, -20.5, 5.0)
 PROGRAM_LINES = 1200
 JOG_SHOW_S = 0.3
 HOME_S = 1.5
+PROBE_S = 1.5
+MDI_S = 0.3
 SIM_PROBE = ProbeSettings(along_mm=5.0, depth_mm=5.0, step_out_mm=5.0, max_seek_mm=10.0)
+EDGE_MM = 1.0
+SURFACE_MM = 2.0
+CORNER_SIGNS = ((-1, -1), (-1, 1), (1, 1), (1, -1))
+PROBE_CALL = re.compile(r"o<probe_(corner|x|y|z)>\s+call((?:\s*\[[^\]]*\])*)", re.IGNORECASE)
+TOOL_CHANGE = re.compile(r"\bM0*6\s*T(\d+)|\bT(\d+)\s*M0*6\b", re.IGNORECASE)
+PROBE_ERROR = "probe: no contact within [PROBE]MAX_SEEK"
+
+
+def sim_ini(section: str, key: str) -> Optional[str]:
+    if (section, key) == ("PROBE", "MAX_SEEK"):
+        return f"{SIM_PROBE.max_seek_mm:g}"
+    return None
 
 
 def stop_distance_mm(axis: int) -> float:
@@ -42,6 +57,7 @@ class SimMachine(Machine):
         clock: Callable[[], float] = time.monotonic,
         program: bool = False,
         homed: bool = False,
+        probe_error: bool = False,
     ) -> None:
         self._clock = clock
         self._last = clock()
@@ -56,6 +72,10 @@ class SimMachine(Machine):
         self._program = program
         self._homed = homed
         self._paused_id: Optional[int] = None
+        self._tool = 1
+        self._next_tool: Optional[int] = None
+        self._probe_error = probe_error
+        self._messages: List[Tuple[float, Message]] = []
         self._run_start = clock()
         self.mdi_log = []
         self.heartbeats = 0
@@ -98,8 +118,17 @@ class SimMachine(Machine):
         self._results[self._paused_id] = Result.DONE
         self._results[request_id] = Result.DONE
         self._paused_id = None
+        if self._next_tool is not None:
+            self._tool = self._next_tool
+            self._next_tool = None
         self._busy_state = State.MDI
-        self._busy_until = self._clock() + 0.3
+        self._busy_until = self._clock() + MDI_S
+
+    def messages(self) -> List[Message]:
+        now = self._clock()
+        due = [m for at, m in self._messages if at <= now]
+        self._messages = [(at, m) for at, m in self._messages if at > now]
+        return due
 
     def mdi(self, request_id: int, text: str) -> None:
         log.info("mdi %d: %s", request_id, text)
@@ -108,12 +137,20 @@ class SimMachine(Machine):
             self._results[request_id] = Result.REJECTED
             return
         self.mdi_log.append(text)
-        words = text.upper().split()
-        if words and words[0] == "M6":
+        change = TOOL_CHANGE.search(text)
+        if change:
+            self._next_tool = int(change.group(1) or change.group(2))
             self._paused_id = request_id
             return
-        self._busy_state = State.PROBE if "probe" in text else State.MDI
-        self._busy_until = self._clock() + (1.5 if self._busy_state == State.PROBE else 0.3)
+        probe = PROBE_CALL.search(text)
+        if probe:
+            self._busy_state = State.PROBE
+            self._busy_until = self._clock() + PROBE_S
+            self._results[request_id] = self._run_probe(probe.group(1).lower(), probe.group(2))
+            return
+        words = text.upper().split()
+        self._busy_state = State.MDI
+        self._busy_until = self._clock() + MDI_S
         target = list(self._machine_mm)
         if words[:3] == ["G10", "L20", "P0"]:
             for word in words[3:]:
@@ -127,10 +164,49 @@ class SimMachine(Machine):
             target[2] = 0.0
         if not all(lo <= p <= hi for p, (lo, hi) in zip(target, AXIS_LIMITS_MM)):
             log.info("mdi %d: beyond the soft limits", request_id)
+            self._post(MessageKind.ERROR, f"{text}: the move goes beyond the soft limits")
             self._results[request_id] = Result.FAILED
             return
         self._machine_mm = target
         self._results[request_id] = Result.DONE
+
+    def _post(self, kind: MessageKind, text: str) -> None:
+        self._messages.append((max(self._clock(), self._busy_until), Message(kind, text)))
+
+    def _run_probe(self, routine: str, args: str) -> Result:
+        values = [float(v) for v in re.findall(r"\[\s*([-+0-9.]+)\s*\]", args)]
+        if self._probe_error:
+            self._post(MessageKind.ERROR, fill_ini(PROBE_ERROR, sim_ini))
+            return Result.DONE
+        report = bool(values[-1]) if values else True
+        edges = self._probe_edges(routine, values)
+        if edges is None:
+            self._post(MessageKind.ERROR, f"probe_{routine}: bad arguments")
+            return Result.DONE
+        work = {axis: mm - self._offset_mm[axis] for axis, mm in edges}
+        found = " ".join(f"{'XYZ'[axis]}{v:.3f}" for axis, v in work.items())
+        if report:
+            what = {"corner": "corner", "z": "surface"}.get(routine, "face")
+            self._post(MessageKind.INFO, f"probe_{routine}: {what} at {found}")
+            return Result.DONE
+        for axis, mm in edges:
+            self._offset_mm[axis] = mm
+        names = "".join(f"{'XYZ'[axis]}0 " for axis, _ in edges).strip()
+        self._post(MessageKind.INFO, f"probe_{routine}: {names} set, was {found}")
+        return Result.DONE
+
+    def _probe_edges(self, routine: str, values: List[float]) -> Optional[List[Tuple[int, float]]]:
+        m = self._machine_mm
+        if routine == "z":
+            return [(2, m[2] - SURFACE_MM)]
+        if routine in ("x", "y") and values and values[0] != 0:
+            axis = "xyz".index(routine)
+            sign = 1 if values[0] > 0 else -1
+            return [(axis, m[axis] + sign * EDGE_MM)]
+        if routine == "corner" and values and int(values[0]) in range(len(CORNER_SIGNS)):
+            sx, sy = CORNER_SIGNS[int(values[0])]
+            return [(0, m[0] + sx * EDGE_MM), (1, m[1] + sy * EDGE_MM)]
+        return None
 
     def result(self, request_id: int) -> Result:
         return self._results.get(request_id, Result.PENDING)
@@ -161,7 +237,8 @@ class SimMachine(Machine):
             lines=PROGRAM_LINES if self._program else 0,
             spindle_rpm=12000 if self._program else 0,
             feed=800 if self._program else 0,
-            tool=99 if "M6 T99" in self.mdi_log else 1,
+            tool=self._tool,
+            prompt=f"Load tool {self._next_tool}" if self._next_tool is not None else "",
             run_time=run_time,
             file="sim.ngc" if self._program else "",
             line_text=f"G1 X{line % 50} Y{line % 30} F800" if self._program else "",

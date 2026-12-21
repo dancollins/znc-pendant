@@ -1,5 +1,7 @@
 #include "host_sim.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -43,6 +45,7 @@ static struct
     uint16_t paused_id;
     uint8_t seq;
     uint8_t page;
+    struct machine_message message;
 } sim;
 
 static const struct smf_state sim_states[];
@@ -110,6 +113,59 @@ void host_sim_unhome(void)
     sim.homed = false;
 }
 
+void host_sim_message(enum message_kind kind, const char* text)
+{
+    sim.message.id = sim.message.id == UINT8_MAX ? 1 : sim.message.id + 1;
+    sim.message.kind = kind;
+    strncpy(sim.message.text, text, sizeof(sim.message.text) - 1);
+}
+
+static uint8_t probe_axes(uint8_t target)
+{
+    if (target == PROBE_TOP) {
+        return BIT(AXIS_Z);
+    }
+    if (target == PROBE_LEFT || target == PROBE_RIGHT) {
+        return BIT(AXIS_X);
+    }
+    if (target == PROBE_BACK || target == PROBE_FRONT) {
+        return BIT(AXIS_Y);
+    }
+    return BIT(AXIS_X) | BIT(AXIS_Y);
+}
+
+static void probe(uint8_t target, uint8_t mode)
+{
+    static const char names[AXIS_COUNT] = {'X', 'Y', 'Z'};
+    const uint8_t axes = probe_axes(target);
+    char text[BUS_MESSAGE_LEN] = "Probe:";
+    size_t len = strlen(text);
+
+    for (int i = 0; i < AXIS_COUNT; i++) {
+        const int32_t um = sim.machine_um[i] - sim.offset_um[i];
+
+        if ((axes & BIT(i)) == 0) {
+            continue;
+        }
+        len += snprintf(
+            &text[len],
+            sizeof(text) - len,
+            " %c%s%d.%03d",
+            names[i],
+            um < 0 ? "-" : "",
+            abs(um) / 1000,
+            abs(um) % 1000);
+        if (mode == PROBE_ZERO) {
+            sim.offset_um[i] = sim.machine_um[i];
+        }
+    }
+    snprintf(
+        &text[len],
+        sizeof(text) - len,
+        mode == PROBE_ZERO ? ", zero set" : ", measured");
+    host_sim_message(MESSAGE_INFO, text);
+}
+
 static void run_action(const struct pendant_state* p)
 {
     const uint8_t axis = p->arg;
@@ -165,6 +221,7 @@ static void run_action(const struct pendant_state* p)
             return;
         case ACTION_PROBE:
             LOG_INF("probe target %u mode %u", p->arg & 0x0F, p->arg >> 4);
+            probe(p->arg & 0x0F, p->arg >> 4);
             busy(MACHINE_PROBE, PROBE_MS);
             sim.result = RESULT_DONE;
             return;
@@ -233,6 +290,17 @@ void host_sim_exchange(const struct pendant_state* p, struct host_state* h)
         sys_put_le16(300, &h->page_data[2]);
         sys_put_le16(200, &h->page_data[4]);
         sys_put_le16(1000, &h->page_data[6]);
+    } else if (sim.page == WIRE_PAGE_PROMPT && sim.paused) {
+        snprintf((char*)h->page_data, WIRE_PAGE_SIZE, "Load tool %u", sim.tool);
+    } else if (sim.page >= WIRE_PAGE_MESSAGE_0) {
+        const unsigned int part = sim.page - WIRE_PAGE_MESSAGE_0;
+
+        h->page_data[0] = sim.message.id;
+        h->page_data[1] = (uint8_t)sim.message.kind;
+        memcpy(
+            &h->page_data[WIRE_MESSAGE_HEADER],
+            &sim.message.text[part * WIRE_MESSAGE_CHUNK],
+            WIRE_MESSAGE_CHUNK);
     }
     sim.page = (sim.page + 1) % WIRE_PAGE_COUNT;
 }

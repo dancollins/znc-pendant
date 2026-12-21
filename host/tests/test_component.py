@@ -8,12 +8,15 @@ from znc_pendant_host.emulator import PendantEmulator
 from znc_pendant_host.protocol import (
     LINK_TIMEOUT_S,
     Action,
+    MessageKind,
     Page,
     Result,
     State,
     wrap_s32,
 )
-from znc_pendant_host.sim_backend import SimMachine
+from znc_pendant_host.linuxcnc_backend import parse_message, tool_prompt
+from znc_pendant_host.machine import Message, fill_ini
+from znc_pendant_host.sim_backend import PROBE_ERROR, SimMachine
 
 from .fakes import Clock, link
 
@@ -385,3 +388,150 @@ def test_mdi_beyond_soft_limit_fails(rig):
     machine.mdi(7, "G0 X0 Y0")
     assert machine.result(7) == Result.FAILED
     assert machine._machine_mm[0] == pytest.approx(-180.0)
+
+
+def collect_pages(rig, seconds=0.3):
+    pages = {}
+    for _ in range(int(round(seconds / 0.02))):
+        run(rig, 0.02)
+        pages[rig[2].host.page] = rig[2].host.page_data
+    return pages
+
+
+def page_message(pages):
+    parts = [pages[p] for p in (Page.MESSAGE_0, Page.MESSAGE_1, Page.MESSAGE_2)]
+    if not all(parts) or len({p[0] for p in parts}) != 1:
+        return None
+    text = b"".join(p[2:] for p in parts).rstrip(b"\x00").decode()
+    return parts[0][0], MessageKind(parts[0][1]), text
+
+
+def test_tool_change_prompts_for_the_tool(rig):
+    pendant = rig[2]
+    pendant.state.deadman = True
+    run(rig, 0.1)
+    pendant.press(Action.LOAD_PROBE)
+    pages = collect_pages(rig)
+    assert pages[Page.PROMPT].rstrip(b"\x00") == b"Load tool 99"
+    pendant.press(Action.RESUME)
+    run(rig, 0.5)
+    assert collect_pages(rig)[Page.PROMPT].rstrip(b"\x00") == b""
+
+
+def test_sim_tool_change_loads_any_tool(rig):
+    machine = rig[3]
+    machine.mdi(5, "T3 M6")
+    assert machine.status().prompt == "Load tool 3"
+    machine.resume(6)
+    assert machine.status().tool == 3
+
+
+@pytest.mark.parametrize(
+    "target, mode, text, work",
+    [
+        (4, 0, "probe_z: surface at Z3.000", None),
+        (4, 1, "probe_z: Z0 set, was Z3.000", (123.456, -20.5, 2.0)),
+        (6, 1, "probe_corner: X0 Y0 set, was X122.456 Y-21.500", (1.0, 1.0, 5.0)),
+        (5, 0, "probe_x: face at X124.456", None),
+        (7, 1, "probe_y: Y0 set, was Y-21.500", (123.456, 1.0, 5.0)),
+    ],
+)
+def test_sim_probe_just_works(rig, target, mode, text, work):
+    clock, pendant, machine = rig[0], rig[2], rig[3]
+    pendant.state.deadman = True
+    machine._tool = 99
+    run(rig, 0.1)
+    pendant.press(Action.PROBE, probe_arg(target, mode))
+    run(rig, 0.1)
+    assert pendant.host.state == State.PROBE
+    assert pendant.host.action_result == Result.DONE
+    run(rig, 1.6)
+    message = page_message(collect_pages(rig))
+    assert message is not None and message[1:] == (MessageKind.INFO, text)
+    if work is not None:
+        assert machine.status().pos_mm == pytest.approx(list(work))
+
+
+def test_sim_probe_error_option():
+    clock = Clock()
+    machine = SimMachine(clock=clock, homed=True, probe_error=True)
+    machine.mdi(9, "o<probe_z> call [0] [1]")
+    clock.advance(2.0)
+    assert machine.messages() == [Message(MessageKind.ERROR, "probe: no contact within 10 mm")]
+    assert "[PROBE]MAX_SEEK" in PROBE_ERROR
+
+
+def test_message_ids_change_and_errors_are_not_hidden_by_info(rig):
+    clock, comp = rig[0], rig[1]
+    comp._post(Message(MessageKind.ERROR, "probe: no contact"), clock())
+    comp._post(Message(MessageKind.INFO, "Abort Parameter is 10"), clock() + 0.1)
+    first = page_message(collect_pages(rig))
+    assert first[1:] == (MessageKind.ERROR, "probe: no contact")
+    comp._post(Message(MessageKind.INFO, "probe_z: surface at Z1.000"), clock() + 3.0)
+    second = page_message(collect_pages(rig))
+    assert second[0] != first[0]
+    assert second[2] == "probe_z: surface at Z1.000"
+
+
+def test_message_long_text_is_split_and_old_messages_expire(rig):
+    clock, comp = rig[0], rig[1]
+    text = "probe_corner: X0 Y0 set at the corner, was X20.000 Y20.000; rotation 0.000 deg"
+    comp._post(Message(MessageKind.INFO, text), clock())
+    assert page_message(collect_pages(rig))[2] == text
+    clock.advance(61.0)
+    pages = collect_pages(rig)
+    assert pages[Page.MESSAGE_0] == bytes(32)
+
+
+class FakeLinuxCNC:
+    NML_ERROR = 1
+    OPERATOR_ERROR = 11
+    OPERATOR_DISPLAY = 13
+
+
+class FakeTool:
+    def __init__(self, tool_id):
+        self.id = tool_id
+
+
+class FakeStat:
+    def __init__(self, pocket, in_spindle):
+        self.pocket_prepped = pocket
+        self.tool_in_spindle = in_spindle
+        self.tool_table = [FakeTool(0), FakeTool(1), FakeTool(99)]
+
+
+def test_forwarded_messages_parse():
+    lc = FakeLinuxCNC()
+    assert parse_message(lc, b"11  probe: no contact") == Message(
+        MessageKind.ERROR, "probe: no contact"
+    )
+    assert parse_message(lc, b"13 probe_z: surface at Z1.000") == Message(
+        MessageKind.INFO, "probe_z: surface at Z1.000"
+    )
+    assert parse_message(lc, b"junk") is None
+
+
+def test_tool_prompt_names_the_prepared_tool():
+    assert tool_prompt(FakeStat(2, 1)) == "Load tool 99"
+    assert tool_prompt(FakeStat(2, 99)) == ""
+    assert tool_prompt(FakeStat(-1, 1)) == ""
+
+
+def test_ini_references_become_values():
+    ini = {
+        ("PROBE", "MAX_SEEK"): "10 ",
+        ("PROBE", "RELEASE"): "3",
+        ("PROBE", "MAX_SPREAD"): "0.01",
+        ("PROBE", "TOUCHES"): "1",
+    }
+    find = lambda section, key: ini.get((section, key))
+    assert fill_ini("probe: no contact within [PROBE]MAX_SEEK", find) == (
+        "probe: no contact within 10 mm"
+    )
+    assert fill_ini("spread more than [PROBE]MAX_SPREAD, twice", find) == (
+        "spread more than 0.01 mm, twice"
+    )
+    assert fill_ini("[PROBE]TOUCHES touches, [PROBE]RELEASE, [PROBE]NOPE", find) == (
+        "1 touches, 3 mm, [PROBE]NOPE"
+    )

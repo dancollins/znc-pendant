@@ -96,6 +96,17 @@ static const char* not_homed_detail(enum machine_state state)
     return "Hold the button to home";
 }
 
+static const char* paused_detail(const struct machine_msg* m)
+{
+    if (m->prompt[0] != '\0') {
+        return m->prompt;
+    }
+    if (m->line_text[0] != '\0') {
+        return m->line_text;
+    }
+    return "Resume when ready";
+}
+
 bool panel_update(const struct ui_view* v, bool shown_on_page)
 {
     const struct machine_msg* m = &v->machine;
@@ -116,9 +127,7 @@ bool panel_update(const struct ui_view* v, bool shown_on_page)
             break;
         case PANEL_PAUSED:
             lv_label_set_text(panel.title, "PAUSED");
-            lv_label_set_text(
-                panel.detail,
-                m->line_text[0] != '\0' ? m->line_text : "Resume when ready");
+            lv_label_set_text(panel.detail, paused_detail(m));
             panel.request = (struct request_msg){.action = ACTION_RESUME};
             show_button("Resume", C_OK, C_BG);
             break;

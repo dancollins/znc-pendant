@@ -65,3 +65,5 @@ without discussion.
 | 57 | While LinuxCNC is paused (such as the M0 in the M6 tool change) a panel with Resume covers Jog, Probe and Zero. Resume sends `auto(AUTO_RESUME)` even while the paused request is pending. The pendant has no pause button. | 2026-12-21 |
 | 58 | The wheel is smoothed by a realtime `ilowpass` per axis in the HAL file, with the host sending 100 counts per detent. | 2026-12-21 |
 | 59 | Probe targets call the PrintNC routines (`probe_corner`, `probe_x`, `probe_y`, `probe_z`) with the INI's along and step-out; Measure passes report 1, Zero report 0. Measure and Zero need T99 in the spindle. | 2026-12-21 |
+| 60 | LinuxCNC messages reach the pendant through Axis: `host/axis/znc_axisrc.py` (`USER_COMMAND_FILE`) wraps Axis's error poll and sends each message to the host by UDP on localhost, because the error channel is a queue and a second reader would take messages from Axis. Errors always show; info only during and just after a pendant request that isn't a tool change. They show as a pop-over until tapped. | 2026-12-21 |
+| 61 | While paused in a tool change the pendant shows `Load tool N` (from `pocket_prepped`) above Resume. | 2026-12-21 |

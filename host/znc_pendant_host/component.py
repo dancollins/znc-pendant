@@ -6,14 +6,17 @@ import time
 from typing import Callable, Dict, Optional
 
 from .commands import DEFAULT_COMMANDS, render
-from .machine import Machine, ProbeSettings, Status
+from .machine import Machine, Message, ProbeSettings, Status
 from .protocol import (
     HOST_PERIOD_S,
     LINK_TIMEOUT_S,
+    MESSAGE_CHUNK,
+    MESSAGE_MAX,
     PAGE_COUNT,
     STEPS_MM,
     Action,
     HostFrame,
+    MessageKind,
     Page,
     PendantFrame,
     Result,
@@ -28,6 +31,8 @@ log = logging.getLogger("znc_pendant")
 
 LOOP_S = 0.005
 EPSILON_S = 1e-6
+MESSAGE_TTL_S = 60.0
+ERROR_HOLD_S = 2.0
 
 
 class Component:
@@ -53,6 +58,9 @@ class Component:
         self._seq = 0
         self._page = 0
         self._probe = ProbeSettings()
+        self._message: Optional[Message] = None
+        self._message_id = 0
+        self._message_at = 0.0
         self.frames_in = 0
         self.frames_out = 0
         self.frames_skipped = 0
@@ -87,6 +95,10 @@ class Component:
         if self._handled_id != 0 and self._handled_result == Result.PENDING:
             self._handled_result = self._machine.result(self._handled_id)
         self._machine.heartbeat()
+        for message in self._machine.messages():
+            self._post(message, now)
+        if self._message is not None and now - self._message_at > MESSAGE_TTL_S:
+            self._message = None
 
         if self._next_tx is None or now >= self._next_tx - EPSILON_S:
             self._next_tx = next_deadline(self._next_tx, now, HOST_PERIOD_S)
@@ -96,6 +108,24 @@ class Component:
         while True:
             self.step()
             time.sleep(LOOP_S)
+
+    @property
+    def message(self) -> Optional[Message]:
+        return self._message
+
+    def _post(self, message: Message, now: float) -> None:
+        held = (
+            self._message is not None
+            and self._message.kind == MessageKind.ERROR
+            and now - self._message_at < ERROR_HOLD_S
+        )
+        if held and message.kind != MessageKind.ERROR:
+            log.info("message not shown, an error is showing: %s", message.text)
+            return
+        log.info("message %s: %s", message.kind.name.lower(), message.text)
+        self._message = message
+        self._message_at = now
+        self._message_id = self._message_id % 0xFF + 1
 
     def _receive(self) -> Optional[PendantFrame]:
         newest = None
@@ -169,7 +199,7 @@ class Component:
             limits=status.limits,
             homed=status.homed,
             page=self._page,
-            page_data=page_bytes(status, self._page),
+            page_data=self._page_bytes(status),
         )
         if self._transport.write_if_free(frame(out.pack())):
             self.frames_out += 1
@@ -179,6 +209,20 @@ class Component:
             self.frames_skipped += 1
 
 
+    def _page_bytes(self, status: Status) -> bytes:
+        if self._page < Page.MESSAGE_0:
+            return page_bytes(status, self._page)
+        return message_bytes(self._message_id, self._message, self._page - Page.MESSAGE_0)
+
+
+def message_bytes(message_id: int, message: Optional[Message], part: int) -> bytes:
+    if message is None:
+        return b""
+    text = message.text.encode("utf-8", "replace")[:MESSAGE_MAX]
+    chunk = text[part * MESSAGE_CHUNK : (part + 1) * MESSAGE_CHUNK]
+    return bytes((message_id, message.kind)) + chunk
+
+
 def page_text(status: Status, page: int) -> str:
     if page == Page.FILE:
         return status.file.rsplit("/", 1)[-1]
@@ -186,6 +230,8 @@ def page_text(status: Status, page: int) -> str:
         return status.line_text.strip()
     if page == Page.WORK_OFFSET:
         return status.work_offset
+    if page == Page.PROMPT:
+        return status.prompt
     return ""
 
 

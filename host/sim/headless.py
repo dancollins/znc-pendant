@@ -1,7 +1,10 @@
+import os
 import sys
 import time
 
 import linuxcnc
+
+AXISRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "axis", "znc_axisrc.py")
 
 
 def wait_until(predicate, timeout=30.0):
@@ -27,8 +30,15 @@ def main():
     cmd.mode(linuxcnc.MODE_MANUAL)
     cmd.wait_complete()
     print("headless: machine on, not homed", flush=True)
+    rc = {"e": linuxcnc.error_channel()}
+    with open(AXISRC, encoding="utf-8") as f:
+        exec(compile(f.read(), AXISRC, "exec"), rc)
     while True:
-        time.sleep(1)
+        message = rc["e"].poll()
+        while message:
+            print(f"headless: message {message[0]}: {message[1].strip()}", flush=True)
+            message = rc["e"].poll()
+        time.sleep(0.2)
 
 
 if __name__ == "__main__":

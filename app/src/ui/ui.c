@@ -10,6 +10,7 @@
 #include "input/input.h"
 #include "pages/pages.h"
 #include "panel.h"
+#include "popup.h"
 #include "strip.h"
 #include "theme.h"
 #include "top_bar.h"
@@ -253,7 +254,9 @@ static void publish_controls(void)
 
 static void update_panel(void)
 {
-    const bool shown = panel_update(&ui.view, ui.page != UI_PAGE_SETUP);
+    const bool panel = panel_update(&ui.view, ui.page != UI_PAGE_SETUP);
+    const bool popup = popup_update(&ui.view);
+    const bool shown = panel || popup;
     const bool jog_page = ui.page == UI_PAGE_JOG && !shown;
 
     ui.panel_shown = shown;
@@ -305,6 +308,7 @@ void ui_init(void)
     panel_create(scr);
     strip_create(scr);
     create_tabs(scr);
+    popup_create(scr);
 
     smf_set_initial(SMF_CTX(&ui), &page_states[UI_PAGE_JOG]);
     ui_step();
@@ -361,6 +365,12 @@ void ui_select_step(uint8_t step)
 void ui_probe_select(int target)
 {
     probe_page_select(target);
+}
+
+void ui_tap_popup(void)
+{
+    popup_dismiss();
+    ui.redraw = true;
 }
 
 void ui_send(const struct request_msg* request)

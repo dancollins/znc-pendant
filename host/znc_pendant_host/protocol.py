@@ -59,9 +59,22 @@ class Page(IntEnum):
     LINE_TEXT = 1
     WORK_OFFSET = 2
     PROBE = 3
+    PROMPT = 4
+    MESSAGE_0 = 5
+    MESSAGE_1 = 6
+    MESSAGE_2 = 7
 
 
 PAGE_COUNT = len(Page)
+MESSAGE_HEADER = 2
+MESSAGE_CHUNK = 30
+MESSAGE_PARTS = 3
+MESSAGE_MAX = MESSAGE_CHUNK * MESSAGE_PARTS
+
+
+class MessageKind(IntEnum):
+    INFO = 0
+    ERROR = 1
 
 PENDANT_FMT = struct.Struct("<BBBBBiHBB")
 HOST_FMT = struct.Struct("<BBB3iHBIIHHHHHIBBB32s")

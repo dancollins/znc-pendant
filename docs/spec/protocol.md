@@ -117,6 +117,43 @@ so the frame size stays fixed. A full refresh takes a few frames.
 | 1 | Current line text |
 | 2 | Active work offset, for example `G54` |
 | 3 | Probe distances: four u16 in hundredths of a mm (along, depth, step-out, max seek) |
+| 4 | Pause prompt (text), for example `Load tool 1`; empty unless paused |
+| 5, 6, 7 | Message: id (u8), kind (u8: 0 info, 1 error), then 30 bytes of text each, 90 in all |
+
+A message is shown once the pendant has all three parts with the same id, and
+stays until it is tapped away. Id 0 means no message. The host gives each new
+message the next id (1 to 255) and stops sending it (id 0) after 60 s, so a
+pendant that restarts later doesn't show it again. An info message does not
+replace an error posted less than 2 s before, so the error isn't hidden by
+the `on_abort` handler's `Abort Parameter` line that follows it.
+
+#### Messages
+
+LinuxCNC's error channel is a queue: each message goes to whichever reader
+polls first, so the host doesn't read it, or Axis would lose messages (tested:
+two readers each got a different share). Instead `host/axis/znc_axisrc.py` runs
+inside Axis (as `[DISPLAY]USER_COMMAND_FILE`) and wraps Axis's own error poll,
+so Axis still gets every message and each one is also sent as a UDP datagram
+(`<kind> <text>`) to 127.0.0.1:47661, where the host listens. Sending never
+blocks Axis and does nothing when the host isn't running.
+
+The host forwards every error (`NML_ERROR`, `OPERATOR_ERROR`: aborts and
+`(abort, ...)`) to the pendant, and info messages (`(DEBUG, ...)`, `(MSG, ...)`)
+only while a pendant request that isn't a tool change is running, and for 1 s
+after: so Measure shows the routine's result, such as `probe_z: surface at
+Z-20.000`, while a program's messages and the tool change's own prompt stay in
+Axis.
+
+Before sending, the host replaces each INI reference in the text, such as
+`[PROBE]MAX_SEEK`, with its value from the INI, followed by its unit when the key
+is in the host's table (`INI_UNITS` in `machine.py`: mm for the `[PROBE]`,
+`[TOOLSENSOR]` and `[CHANGE_POSITION]` distances, mm/min for their feeds, s for
+dwells). So `probe: no contact within [PROBE]MAX_SEEK` shows as `probe: no
+contact within 10 mm`. A key not in the table shows its bare value, and a
+reference not in the INI is left as it is.
+
+The pause prompt is `Load tool N`, from the tool at `pocket_prepped`, while
+paused with a different tool in the spindle.
 
 At start-up the host reads the probe distances from the INI named by
 `INI_FILE_NAME` (set by LinuxCNC), and exits if it cannot open it: `[PROBE]DEPTH`,
@@ -237,9 +274,10 @@ counted by the component while the program runs.
 container with the pendant's serial port passed in. It uses the stock `sim/axis`
 millimetre config with `host/hal/znc-pendant.hal` added, a pass-through tool
 change and `host/sim/headless.py` in place of the GUI, which turns the machine
-on and leaves it unhomed. Like the PrintNC, M6 is remapped
-(`host/sim/znc_toolchange.ngc`): the built-in tool change, then `M0`, so Load
-probe pauses until Resume. T99 (2 mm stylus) is added to the tool table.
+on and leaves it unhomed, and reads the error channel through
+`host/axis/znc_axisrc.py` as Axis would. Like the PrintNC, M6 is remapped
+(`host/sim/znc_toolchange.ngc`): `M0`, then the built-in tool change, so Load
+probe pauses (with the prompt `Load tool 99`) until Resume. T99 (2 mm stylus) is added to the tool table.
 
 With `ZNC_CONFIG=<machine config folder>` the folder is mounted read-only and
 its `subroutines` join `SUBROUTINE_PATH`, with its `[PROBE]` section,
@@ -251,7 +289,12 @@ X 20 to 120, Y 20 to 80, top at Z -20, enlarged by the stylus radius. It uses
 
 Tested with an emulated pendant and the PrintNC routines: Zero on every corner
 set X0 Y0 on the block's edges (20 or 120, 20 or 80), every face set its
-own axis, the top set Z0 at -20, and Measure left G54 unchanged. LinuxCNC runs as root in the container
+own axis, the top set Z0 at -20, and Measure left G54 unchanged. Messages: the
+prompt was `Load tool 99` and cleared on Resume, a corner probe started 37 mm
+too high reached the pendant as the error `probe: no contact within
+[PROBE]MAX_SEEK`, Measure on the top as `probe_z: surface at Z-20.000`, an
+`(abort, ...)` from an MDI outside the pendant as an error, and a `(DEBUG, ...)`
+from outside the pendant not at all. LinuxCNC runs as root in the container
 (your user on the host under rootless podman) with `RTAPI_UID` set, because
 setuid `rtapi_app` cannot run as a normal user there.
 

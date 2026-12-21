@@ -3,12 +3,14 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
+import socket
 import threading
 import time
 from typing import Dict, List, Optional
 
-from .machine import Machine, ProbeSettings, Status
-from .protocol import Result, State, wrap_s32
+from .machine import Machine, Message, ProbeSettings, Status, fill_ini
+from .protocol import MessageKind, Result, State, wrap_s32
 
 DEFAULT_ALONG_MM = 5.0
 LIMIT_EPS_MM = 0.001
@@ -22,6 +24,10 @@ HOME_START_S = 2.0
 POLL_S = 0.05
 AXES = "xyz"
 JOG_SUBDIV = 100
+MESSAGE_ADDR = ("127.0.0.1", 47661)
+MESSAGE_GRACE_S = 1.0
+MESSAGE_BYTES = 4096
+TOOL_CHANGE = re.compile(r"\bM0*6\b", re.IGNORECASE)
 
 
 class LinuxCNCMachine(Machine):
@@ -31,6 +37,7 @@ class LinuxCNCMachine(Machine):
 
         self._lc = linuxcnc
         self._probe = load_probe_settings(linuxcnc, os.environ.get("INI_FILE_NAME"))
+        self._ini = linuxcnc.ini(os.environ["INI_FILE_NAME"])
         self._hal = hal.component(name)
         h = self._hal
         for axis in AXES:
@@ -54,6 +61,8 @@ class LinuxCNCMachine(Machine):
         self._lines: List[str] = []
         self._run_start: Optional[float] = None
         self._run_time = 0.0
+        self._info_until = 0.0
+        self._messages = open_message_socket()
 
     def set_jog(self, counts: int, scale_mm: float, axis: int, enabled: bool) -> None:
         h = self._hal
@@ -95,6 +104,27 @@ class LinuxCNCMachine(Machine):
             result = Result.FAILED
         with self._lock:
             self._results[request_id] = result
+
+    def messages(self) -> List[Message]:
+        out: List[Message] = []
+        while self._messages is not None:
+            try:
+                data = self._messages.recv(MESSAGE_BYTES)
+            except OSError:
+                break
+            message = parse_message(self._lc, data)
+            if message is None:
+                continue
+            message.text = fill_ini(message.text, self._ini.find)
+            if message.kind == MessageKind.INFO and time.monotonic() > self._info_until:
+                log.debug("info message not for the pendant: %s", message.text)
+                continue
+            out.append(message)
+        return out
+
+    def close(self) -> None:
+        if self._messages is not None:
+            self._messages.close()
 
     def _start(self, request_id: int, target, *args) -> None:
         with self._lock:
@@ -173,12 +203,15 @@ class LinuxCNCMachine(Machine):
                     self._cmd.mode(lc.MODE_MDI)
                     if self._cmd.wait_complete(MODE_TIMEOUT_S) == -1:
                         raise RuntimeError("timed out entering MDI mode")
+                if not TOOL_CHANGE.search(text):
+                    self._info_until = math.inf
                 self._cmd.mdi(text)
                 result = self._wait_idle(stat)
                 self._cmd.mode(lc.MODE_MANUAL)
                 self._cmd.wait_complete(MODE_TIMEOUT_S)
         except Exception as exc:
             log.error("mdi %r failed: %s", text, exc)
+        self._info_until = min(self._info_until, time.monotonic() + MESSAGE_GRACE_S)
         with self._lock:
             self._results[request_id] = result
 
@@ -225,6 +258,7 @@ class LinuxCNCMachine(Machine):
             line_text=self._lines[line - 1] if 0 < line <= len(self._lines) else "",
             work_offset=work_offset_name(s.g5x_index),
             probe=self._probe,
+            prompt=tool_prompt(s) if state == State.HOLD else "",
             limits=limit_bits(s),
             homed=all_homed(s),
         )
@@ -264,6 +298,37 @@ class LinuxCNCMachine(Machine):
                 self._lines = f.read().splitlines()
         except OSError:
             self._lines = []
+
+
+def open_message_socket() -> Optional[socket.socket]:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.bind(MESSAGE_ADDR)
+    except OSError as exc:
+        log.warning("no LinuxCNC messages on the pendant: %s", exc)
+        sock.close()
+        return None
+    sock.setblocking(False)
+    return sock
+
+
+def parse_message(lc, data: bytes) -> Optional[Message]:
+    kind, _, text = data.decode("utf-8", "replace").partition(" ")
+    text = text.strip()
+    if not kind.isdigit() or not text:
+        return None
+    errors = (lc.NML_ERROR, lc.OPERATOR_ERROR)
+    return Message(MessageKind.ERROR if int(kind) in errors else MessageKind.INFO, text)
+
+
+def tool_prompt(s) -> str:
+    pocket = getattr(s, "pocket_prepped", -1)
+    if pocket is None or not 0 <= pocket < len(s.tool_table):
+        return ""
+    tool = s.tool_table[pocket].id
+    if tool <= 0 or tool == s.tool_in_spindle:
+        return ""
+    return f"Load tool {tool}"
 
 
 def work_position(s) -> List[float]:

@@ -19,7 +19,8 @@ machine needs attention, with an amber title, a line of detail and one large
 button that needs the dead-man like any command:
 
 - **PAUSED** while LinuxCNC is paused (an `M0`, such as the M6 tool change):
-  the current line text, or `Resume when ready`, and a green Resume button.
+  the host's prompt (`Load tool N` in a tool change), else the current line
+  text, else `Resume when ready`, and a green Resume button.
 - **NOT HOMED** while online and not every joint is homed: `Turn the machine on
   first` in ALARM, otherwise `Hold the button to home`, and a blue Home all
   button.
@@ -42,6 +43,13 @@ shows when a command is pressed or the wheel turned without the dead-man, and
 clears as soon as the dead-man is pressed. `X+ LIMIT` (and so on for each axis and
 direction, amber) shows when a jog reaches a soft limit, and again, at most once
 a second, while the wheel keeps pushing into it.
+
+A message from LinuxCNC (see [protocol](protocol.md#messages)) covers the whole
+screen, dimmed, with a card in the middle: `ERROR` in red with a red outline,
+or `MESSAGE` in blue with a blue outline for information such as a Measure
+result, then the text wrapped over as many lines as it needs, then `Tap anywhere
+to dismiss`. A tap anywhere hides it and does nothing else. While it shows the
+wheel does not jog, and a newer message replaces it.
 
 The mini DRO shows X, Y and Z in monospace, truncated (not rounded) to two
 decimals.

@@ -116,5 +116,20 @@ void screenshots_run(void)
     k_msleep(100);
     shot("14-homing");
 
+    k_msleep(1600);
+    ui_show_page(UI_PAGE_PROBE);
+    ui_send(&(struct request_msg){
+        .action = ACTION_PROBE,
+        .target = PROBE_TOP,
+        .mode = PROBE_MEASURE,
+    });
+    k_msleep(300);
+    shot("15-message");
+
+    ui_tap_popup();
+    host_sim_message(MESSAGE_ERROR, "probe: no contact within [PROBE]MAX_SEEK");
+    k_msleep(300);
+    shot("16-error");
+
     nsi_exit(0);
 }

@@ -37,6 +37,8 @@ static struct
     struct machine_msg machine;
     struct wire_decoder decoder;
     uint16_t dropped_id;
+    struct machine_message incoming;
+    uint8_t incoming_parts;
 } comms;
 
 static const struct smf_state link_states[];
@@ -108,6 +110,36 @@ static void copy_page(char* dst, const uint8_t* src)
     dst[WIRE_PAGE_SIZE] = '\0';
 }
 
+static void apply_message_part(const struct host_state* h)
+{
+    const unsigned int part = h->page - WIRE_PAGE_MESSAGE_0;
+    const uint8_t id = h->page_data[0];
+    struct machine_message* in = &comms.incoming;
+
+    if (id == 0) {
+        return;
+    }
+    if (id != in->id) {
+        *in = (struct machine_message){
+            .id = id,
+            .kind =
+                h->page_data[1] == MESSAGE_ERROR ? MESSAGE_ERROR : MESSAGE_INFO,
+        };
+        comms.incoming_parts = 0;
+    }
+    memcpy(
+        &in->text[part * WIRE_MESSAGE_CHUNK],
+        &h->page_data[WIRE_MESSAGE_HEADER],
+        WIRE_MESSAGE_CHUNK);
+    comms.incoming_parts |= BIT(part);
+    if (comms.incoming_parts == BIT_MASK(WIRE_MESSAGE_PARTS)) {
+        in->text[BUS_MESSAGE_LEN - 1] = '\0';
+        comms.machine.message = *in;
+    }
+}
+
+BUILD_ASSERT(WIRE_MESSAGE_PARTS* WIRE_MESSAGE_CHUNK < BUS_MESSAGE_LEN);
+
 static void apply_host(const struct host_state* h)
 {
     struct machine_msg* m = &comms.machine;
@@ -143,6 +175,10 @@ static void apply_host(const struct host_state* h)
             .step_out_cmm = sys_get_le16(&h->page_data[4]),
             .max_seek_cmm = sys_get_le16(&h->page_data[6]),
         };
+    } else if (h->page == WIRE_PAGE_PROMPT) {
+        copy_page(m->prompt, h->page_data);
+    } else if (h->page >= WIRE_PAGE_MESSAGE_0 && h->page < WIRE_PAGE_COUNT) {
+        apply_message_part(h);
     }
 }
 

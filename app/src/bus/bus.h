@@ -73,6 +73,7 @@ enum request_result
 #define BUS_TEXT_LEN 33
 #define BATTERY_NONE 0xFF
 #define PROBE_TOOL 99
+#define BUS_MESSAGE_LEN 91
 
 extern const int32_t jog_step_um[JOG_STEP_COUNT];
 
@@ -105,6 +106,19 @@ struct probe_settings
     uint16_t max_seek_cmm;
 };
 
+enum message_kind
+{
+    MESSAGE_INFO,
+    MESSAGE_ERROR,
+};
+
+struct machine_message
+{
+    uint8_t id;
+    enum message_kind kind;
+    char text[BUS_MESSAGE_LEN];
+};
+
 struct machine_msg
 {
     bool link;
@@ -126,6 +140,8 @@ struct machine_msg
     char line_text[BUS_TEXT_LEN];
     char work_offset[BUS_TEXT_LEN];
     struct probe_settings probe;
+    char prompt[BUS_TEXT_LEN];
+    struct machine_message message;
 };
 
 struct power_msg

@@ -14,6 +14,7 @@ def main() -> None:
     p.add_argument("--backend", choices=["linuxcnc", "sim"], default="linuxcnc")
     p.add_argument("--name", default="znc-pendant")
     p.add_argument("--sim-program", action="store_true")
+    p.add_argument("--sim-probe-error", action="store_true")
     p.add_argument("--command", action="append", metavar="ACTION=MDI")
     p.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args()
@@ -30,7 +31,7 @@ def main() -> None:
     else:
         from .sim_backend import SimMachine
 
-        machine = SimMachine(program=a.sim_program)
+        machine = SimMachine(program=a.sim_program, probe_error=a.sim_probe_error)
 
     transport = SerialTransport(a.port)
     component = Component(transport, machine, commands=parse_overrides(a.command))

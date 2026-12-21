@@ -119,7 +119,22 @@ loaded" error if:
 Search with `grep -n "jog-\|watchdog" ~/linuxcnc/configs/<machine>/*.hal` and
 merge or remove the clashing lines.
 
-### 5. Try it
+### 5. Show LinuxCNC's messages on the pendant (optional)
+
+To see errors (such as a probe that found nothing) and Measure results on the
+pendant, have Axis pass its messages on. In the `.ini`'s `[DISPLAY]` section:
+
+```ini
+[DISPLAY]
+USER_COMMAND_FILE = ~/znc-pendant/host/axis/znc_axisrc.py
+```
+
+Axis still shows every message as before; it also sends a copy to the host on
+127.0.0.1 port 47661. If you already have a `USER_COMMAND_FILE` or
+`~/.axisrc`, add the file's contents to the end of yours instead (Axis reads
+only one, and the `.ini` setting wins).
+
+### 6. Try it
 
 1. Start LinuxCNC with the pendant plugged in. The host opens the port at start
    up, so plug it in first; after unplugging it, restart LinuxCNC.
@@ -168,7 +183,11 @@ znc-pendant/host/bin/znc-pendant --backend sim --port /dev/ttyUSB0 -v
 (cd znc-pendant/host && python -m pytest)
 ```
 
-`--backend sim` runs against a simulated machine without LinuxCNC. To run the
+`--backend sim` runs against a simulated machine without LinuxCNC, to drive the
+UI: everything works, Home all, tool changes pause with `Load tool N` until
+Resume, and probes complete with a made-up result shown as a message (Zero sets
+the offset). Add `--sim-probe-error` to make every probe end in an error
+instead. To run the
 pendant against a real LinuxCNC simulator in podman:
 
 ```sh

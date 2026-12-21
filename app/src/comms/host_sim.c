@@ -15,7 +15,6 @@ LOG_MODULE_REGISTER(host_sim, LOG_LEVEL_INF);
 #define PROBE_MS 1500
 #define HOME_MS 1500
 #define SAFE_Z_UM 25000
-#define PROBE_TOOL 99
 #define SIM_FILE "bracket-v3.ngc"
 
 enum sim_state

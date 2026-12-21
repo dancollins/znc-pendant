@@ -31,6 +31,7 @@ static struct
 {
     int target;
     struct probe_settings settings;
+    bool probe_loaded;
     lv_obj_t* view;
     lv_obj_t* key;
     lv_obj_t* key_groups[KEY_COUNT];
@@ -106,6 +107,10 @@ static void probe_clicked(lv_event_t* e)
 {
     if (probe.target == PROBE_VIEW_NONE) {
         ui_message("PICK A TARGET", UI_MESSAGE_WARN);
+        return;
+    }
+    if (!probe.probe_loaded) {
+        ui_message("LOAD PROBE", UI_MESSAGE_WARN);
         return;
     }
 
@@ -191,6 +196,7 @@ lv_obj_t* probe_page_create(lv_obj_t* parent)
 
 void probe_page_update(const struct ui_view* v)
 {
+    probe.probe_loaded = !v->machine.link || v->machine.tool == PROBE_TOOL;
     if (memcmp(&v->machine.probe, &probe.settings, sizeof(probe.settings)) !=
         0) {
         probe.settings = v->machine.probe;

@@ -12,4 +12,12 @@ sed -i '/^HALFILE = cooling.hal/a HALFILE = /work/host/hal/znc-pendant.hal' znc.
 remap='SUBROUTINE_PATH = /work/host/sim\nREMAP = M6 modalgroup=6 ngc=znc_toolchange'
 sed -i "/^\[RS274NGC\]/a ${remap}" znc.ini
 echo 'T99 P99 Z50 D2 ;touch probe' >> sim_mm.tbl
+if [ -d /config/subroutines ]; then
+    ini="$(grep -l '^\[PROBE\]' /config/*.ini | head -n 1)"
+    sed -i 's|^SUBROUTINE_PATH = /work/host/sim$|&:/config/subroutines|' znc.ini
+    sed -i '/^\[RS274NGC\]/a FEATURES = 30\nON_ABORT_COMMAND = O <on_abort> call' znc.ini
+    probe_hal='HALFILE = /work/host/sim/probe.hal'
+    sed -i "/^HALFILE = \/work\/host\/hal\/znc-pendant.hal/a ${probe_hal}" znc.ini
+    sed -n '/^\[PROBE\]/,/^\[/{/^\[PROBE\]/p;/^[A-Z_0-9]* *=/p}' "${ini}" >> znc.ini
+fi
 exec linuxcnc znc.ini

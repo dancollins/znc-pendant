@@ -206,9 +206,22 @@ result that arrives later still reaches it.
 | Go X0 Y0 | `G0 X0 Y0` |
 | Safe Z | `G53 G0 Z0` |
 | Load probe | `M6 T99` |
-| Probe | `o<znc_probe> call [target] [mode]` (subroutine supplied by the machine config) |
+| Probe | The PrintNC routine for the target, below |
 | Home all | `home(-1)`, not MDI |
 | Resume | `auto(AUTO_RESUME)`, not MDI |
+
+Probe calls the PrintNC config's routines, with `report` 1 for Measure (the
+routine only reports the position) and 0 for Zero (it sets that axis's zero in
+the active work offset). `along` is `[PROBE]ALONG` (default 5) and `step_out`
+is `[PROBE]TOLERANCE`, the values the Probe page shows; depth 0 means
+`[PROBE]DEPTH`. A face is refused while `TOLERANCE` is missing.
+
+| Target | MDI |
+|--------|-----|
+| Front-left, back-left, back-right, front-right corner | `o<probe_corner> call [0/1/2/3] [along] [0] [report]` |
+| Left, right face | `o<probe_x> call [-step_out / step_out] [0] [report]` |
+| Back, front face | `o<probe_y> call [step_out / -step_out] [0] [report]` |
+| Top | `o<probe_z> call [0] [report]` |
 
 ### Status
 
@@ -226,7 +239,19 @@ millimetre config with `host/hal/znc-pendant.hal` added, a pass-through tool
 change and `host/sim/headless.py` in place of the GUI, which turns the machine
 on and leaves it unhomed. Like the PrintNC, M6 is remapped
 (`host/sim/znc_toolchange.ngc`): the built-in tool change, then `M0`, so Load
-probe pauses until Resume. T99 is added to the tool table. LinuxCNC runs as root in the container
+probe pauses until Resume. T99 (2 mm stylus) is added to the tool table.
+
+With `ZNC_CONFIG=<machine config folder>` the folder is mounted read-only and
+its `subroutines` join `SUBROUTINE_PATH`, with its `[PROBE]` section,
+`FEATURES = 30` and its `on_abort` handler, so the Probe page runs the real
+routines. `host/sim/probe.hal` then simulates the probe: it reads as touching
+while the tip (the joint position) is inside a 100 x 60 mm block, machine
+X 20 to 120, Y 20 to 80, top at Z -20, enlarged by the stylus radius. It uses
+`wcomp` and `logic`, because the sim config already loads `and2`.
+
+Tested with an emulated pendant and the PrintNC routines: Zero on every corner
+set X0 Y0 on the block's edges (20 or 120, 20 or 80), every face set its
+own axis, the top set Z0 at -20, and Measure left G54 unchanged. LinuxCNC runs as root in the container
 (your user on the host under rootless podman) with `RTAPI_UID` set, because
 setuid `rtapi_app` cannot run as a normal user there.
 

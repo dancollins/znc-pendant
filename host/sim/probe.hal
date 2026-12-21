@@ -1,0 +1,19 @@
+loadrt wcomp names=znc-stock-x,znc-stock-y,znc-stock-z
+loadrt logic names=znc-stock personality=0x103
+addf znc-stock-x servo-thread
+addf znc-stock-y servo-thread
+addf znc-stock-z servo-thread
+addf znc-stock servo-thread
+setp znc-stock-x.min 19
+setp znc-stock-x.max 121
+setp znc-stock-y.min 19
+setp znc-stock-y.max 81
+setp znc-stock-z.min -60
+setp znc-stock-z.max -20
+net znc-tip-x joint.0.pos-fb => znc-stock-x.in
+net znc-tip-y joint.1.pos-fb => znc-stock-y.in
+net znc-tip-z joint.2.pos-fb => znc-stock-z.in
+net znc-in-x znc-stock-x.out => znc-stock.in-00
+net znc-in-y znc-stock-y.out => znc-stock.in-01
+net znc-in-z znc-stock-z.out => znc-stock.in-02
+net znc-probe znc-stock.and => motion.probe-input motion.digital-in-00 motion.digital-in-01

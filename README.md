@@ -148,11 +148,13 @@ interpreter is idle:
 | Go X0 Y0 | `G0 X0 Y0` (a rapid at the current Z) |
 | Safe Z | `G53 G0 Z0` |
 | Load probe | `M6 T99` (runs your M6 remap, so the machine moves) |
-| Probe | `o<znc_probe> call [target] [mode]` (placeholder, not yet written) |
+| Probe | The PrintNC's `probe_corner`, `probe_x`, `probe_y` or `probe_z`, by target (see [protocol](docs/spec/protocol.md#requests)) |
 
 Override any of them on the `loadusr` line with `--command ACTION=MDI`, for
 example `--command "SAFE_Z=G53 G0 Z-5"`. Action names are `ZERO_AXIS`,
-`ZERO_ALL`, `GOTO_XY0`, `SAFE_Z`, `LOAD_PROBE` and `PROBE`.
+`ZERO_ALL`, `GOTO_XY0`, `SAFE_Z` and `LOAD_PROBE`; the probe calls are fixed.
+
+Probing needs your config's probe routines on its `SUBROUTINE_PATH`.
 
 Probe depths and distances on the Probe page come from your `.ini`'s
 `[PROBE]` section (`ALONG`, `DEPTH`, `TOLERANCE`, `MAX_SEEK`). The host reads it at start-up and
@@ -171,6 +173,14 @@ pendant against a real LinuxCNC simulator in podman:
 
 ```sh
 znc-pendant/host/sim/run.sh /dev/ttyUSB0
+```
+
+It starts unhomed, and M6 ends in an `M0` like the PrintNC's tool change. To
+probe with your own routines against a simulated block (machine X 20 to 120,
+Y 20 to 80, top at Z -20), give it your machine config folder:
+
+```sh
+ZNC_CONFIG=path/to/flexi-hal znc-pendant/host/sim/run.sh /dev/ttyUSB0
 ```
 
 ## Screenshots

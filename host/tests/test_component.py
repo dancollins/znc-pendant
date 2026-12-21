@@ -174,10 +174,50 @@ def test_newer_press_replaces_unacked(rig):
 def test_probe_command_render(rig):
     pendant, machine = rig[2], rig[3]
     pendant.state.deadman = True
+    run(rig, 0.1)
     pendant.press(Action.PROBE, probe_arg(6, 1))
     run(rig, 0.2)
-    assert machine.mdi_log == ["o<znc_probe> call [6] [1]"]
+    assert machine.mdi_log == ["o<probe_corner> call [0] [5] [0] [0]"]
     assert pendant.host.state == State.PROBE
+
+
+@pytest.mark.parametrize(
+    "target,mode,text",
+    [
+        (0, 0, "o<probe_corner> call [1] [2.5] [0] [1]"),
+        (2, 1, "o<probe_corner> call [2] [2.5] [0] [0]"),
+        (6, 1, "o<probe_corner> call [0] [2.5] [0] [0]"),
+        (8, 0, "o<probe_corner> call [3] [2.5] [0] [1]"),
+        (3, 1, "o<probe_x> call [-7.25] [0] [0]"),
+        (5, 0, "o<probe_x> call [7.25] [0] [1]"),
+        (1, 1, "o<probe_y> call [7.25] [0] [0]"),
+        (7, 0, "o<probe_y> call [-7.25] [0] [1]"),
+        (4, 1, "o<probe_z> call [0] [0]"),
+        (4, 0, "o<probe_z> call [0] [1]"),
+    ],
+)
+def test_probe_commands_follow_the_user_routines(target, mode, text):
+    from znc_pendant_host.commands import probe_command
+    from znc_pendant_host.machine import ProbeSettings
+
+    probe = ProbeSettings(along_mm=2.5, depth_mm=5, step_out_mm=7.25, max_seek_mm=10)
+    assert probe_command(target, mode, probe) == text
+
+
+def test_face_probe_refused_without_step_out():
+    from znc_pendant_host.commands import probe_command
+    from znc_pendant_host.machine import ProbeSettings
+
+    assert probe_command(3, 1, ProbeSettings(along_mm=5)) is None
+    assert probe_command(4, 1, ProbeSettings()) == "o<probe_z> call [0] [0]"
+
+
+def test_probe_override_refused():
+    from znc_pendant_host.commands import parse_overrides
+
+    with pytest.raises(SystemExit):
+        parse_overrides(["PROBE=o<x> call"])
+    assert parse_overrides(["SAFE_Z=G53 G0 Z-5"])[Action.SAFE_Z] == "G53 G0 Z-5"
 
 
 def test_bad_probe_arg_rejected(rig):

@@ -64,3 +64,4 @@ without discussion.
 | 56 | Home all is a pendant command (LinuxCNC `home(-1)`, then teleop). Until every joint is homed a panel with Home all covers Jog, Probe and Zero, and the wheel does not jog. | 2026-12-21 |
 | 57 | While LinuxCNC is paused (such as the M0 in the M6 tool change) a panel with Resume covers Jog, Probe and Zero. Resume sends `auto(AUTO_RESUME)` even while the paused request is pending. The pendant has no pause button. | 2026-12-21 |
 | 58 | The wheel is smoothed by a realtime `ilowpass` per axis in the HAL file, with the host sending 100 counts per detent. | 2026-12-21 |
+| 59 | Probe targets call the PrintNC routines (`probe_corner`, `probe_x`, `probe_y`, `probe_z`) with the INI's along and step-out; Measure passes report 1, Zero report 0. Measure and Zero need T99 in the spindle. | 2026-12-21 |

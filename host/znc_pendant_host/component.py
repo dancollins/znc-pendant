@@ -6,7 +6,7 @@ import time
 from typing import Callable, Dict, Optional
 
 from .commands import DEFAULT_COMMANDS, render
-from .machine import Machine, Status
+from .machine import Machine, ProbeSettings, Status
 from .protocol import (
     HOST_PERIOD_S,
     LINK_TIMEOUT_S,
@@ -52,6 +52,7 @@ class Component:
         self._handled_result = Result.PENDING
         self._seq = 0
         self._page = 0
+        self._probe = ProbeSettings()
         self.frames_in = 0
         self.frames_out = 0
         self.frames_skipped = 0
@@ -128,7 +129,7 @@ class Component:
         if p.action_id == self._handled_id:
             return
         self._handled_id = p.action_id
-        text = render(self._commands, p.action, p.arg)
+        text = render(self._commands, p.action, p.arg, self._probe)
         if not p.deadman:
             log.info("request %d rejected: dead-man released", p.action_id)
             self._handled_result = Result.REJECTED
@@ -150,6 +151,7 @@ class Component:
 
     def _send(self) -> None:
         status = self._machine.status()
+        self._probe = status.probe
         out = HostFrame(
             seq=self._seq,
             state=status.state,

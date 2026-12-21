@@ -72,6 +72,7 @@ enum request_result
 #define JOG_STEP_COUNT 3
 #define BUS_TEXT_LEN 33
 #define BATTERY_NONE 0xFF
+#define PROBE_TOOL 99
 
 extern const int32_t jog_step_um[JOG_STEP_COUNT];
 

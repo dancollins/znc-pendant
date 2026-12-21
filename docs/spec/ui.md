@@ -36,8 +36,8 @@ tool 0. The work offset badge (for example `G54`) sits to its left, light on
 grey, and is hidden while a message shows so the message has room.
 
 Messages replace the state in the top bar for 1.5 s, at the same bar height;
-text too wide for 20 px drops to 16 px. `HOLD BUTTON`, `BUSY` and
-`PICK A TARGET` are amber; `REJECTED` and `FAILED` are red. `HOLD BUTTON`
+text too wide for 20 px drops to 16 px. `HOLD BUTTON`, `BUSY`,
+`PICK A TARGET` and `LOAD PROBE` are amber; `REJECTED` and `FAILED` are red. `HOLD BUTTON`
 shows when a command is pressed or the wheel turned without the dead-man, and
 clears as soon as the dead-man is pressed. `X+ LIMIT` (and so on for each axis and
 direction, amber) shows when a jog reaches a soft limit, and again, at most once
@@ -62,7 +62,10 @@ dot where the probe touches. Corners touch both faces. A key above the view
 gives the distances from the host: the XY move (along for corners, step-out
 for edges) and the depth, or the maximum search travel (`< 10 mm`) for the top
 face. Below: Load probe (`M6 T99`), Measure and Zero. Measure and Zero are
-greyed until a target is selected.
+greyed until a target is selected. With nothing picked they show
+`PICK A TARGET`; unless T99 is in the spindle they show `LOAD PROBE` and send
+nothing, because the routines' own check stops with an error the host
+cannot see.
 
 **Zero.** Zero X, Zero Y, Zero Z, Zero all, Go X0 Y0, Safe Z, all alike: every
 command needs the dead-man.

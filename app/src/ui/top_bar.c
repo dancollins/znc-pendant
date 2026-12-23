@@ -18,6 +18,7 @@
 #define TEXT_GAP 4
 #define BADGE_GAP 4
 #define MESSAGE_MS 1500
+#define WCS_LEN (BUS_TEXT_LEN + 1)
 
 enum bar_state
 {
@@ -128,16 +129,9 @@ static void set_text(const char* text, lv_color_t color)
     };
     const int32_t left = MARGIN + left_width() + TEXT_GAP;
     const int32_t right = MARGIN + right_width() + TEXT_GAP;
-    const int32_t side = MAX(left, right);
 
     lv_label_set_text(bar.text, text);
     lv_obj_set_style_text_color(bar.text, color, 0);
-    for (size_t i = 0; i < ARRAY_SIZE(fonts); i++) {
-        if (try_font(fonts[i], UI_W - 2 * side)) {
-            lv_obj_center(bar.text);
-            return;
-        }
-    }
     for (size_t i = 0; i < ARRAY_SIZE(fonts); i++) {
         if (try_font(fonts[i], UI_W - left - right)) {
             break;
@@ -176,6 +170,28 @@ static void set_badge(
     ui_style_fill(b->box, fill);
 }
 
+static void set_wcs_badge(int32_t right, bool on_colour)
+{
+    const struct machine_msg* m = &bar.view.machine;
+    const bool rotated = m->probe.rotation_mdeg != 0;
+    char text[WCS_LEN] = "";
+
+    if (m->work_offset[0] != '\0') {
+        snprintf(
+            text,
+            sizeof(text),
+            "%s%s",
+            m->work_offset,
+            rotated ? "R" : "");
+    }
+    set_badge(
+        &bar.wcs,
+        text,
+        right,
+        on_colour ? C_BG : C_S4,
+        rotated ? C_WARN : C_TX);
+}
+
 static void set_badges(bool on_colour, bool show_wcs)
 {
     const struct machine_msg* m = &bar.view.machine;
@@ -189,12 +205,11 @@ static void set_badges(bool on_colour, bool show_wcs)
     if (!lv_obj_is_hidden(bar.tool.box)) {
         right += lv_obj_get_width(bar.tool.box) + BADGE_GAP;
     }
-    set_badge(
-        &bar.wcs,
-        show_wcs ? m->work_offset : "",
-        right,
-        on_colour ? C_BG : C_S4,
-        C_TX);
+    if (show_wcs) {
+        set_wcs_badge(right, on_colour);
+    } else {
+        lv_obj_set_hidden(bar.wcs.box, true);
+    }
 }
 
 static void show_normal(void)

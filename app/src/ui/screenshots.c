@@ -206,5 +206,23 @@ void screenshots_run(void)
     k_msleep(300);
     shot("29-error");
 
+    ui_tap_popup();
+    send((struct request_msg){
+        .action = ACTION_PROBE,
+        .target = PROBE_ANGLE_FRONT,
+        .mode = PROBE_ZERO,
+        .params = {0, 0, 50000, 3},
+    });
+    k_msleep(1500);
+    settle();
+    ui_tap_popup();
+    input_set_deadman(false);
+    ui_show_page(UI_PAGE_JOG);
+    k_msleep(300);
+    shot("30-rotated");
+
+    ui_toggle_sheet();
+    shot("31-rotated-sheet");
+
     nsi_exit(0);
 }

@@ -1,23 +1,27 @@
 #include "sheet.h"
 
-#include "fonts/font_sans_14.h"
+#include <stdio.h>
+
 #include "fonts/font_sans_16.h"
 #include "fonts/font_sans_20.h"
+#include "format.h"
 #include "theme.h"
 #include "widgets.h"
 
 #define PAD 12
-#define TITLE_Y 10
-#define ROW_Y 30
+#define ROW_Y 10
 #define ROW_H 24
 #define BTN_H 48
 #define INNER_W (UI_BODY_W - 2 * PAD)
+#define HALF_W ((INNER_W - UI_GAP) / 2)
+#define ROT_LEN 20
 
 enum sheet_row
 {
     ROW_POWER,
     ROW_HOMED,
     ROW_LINK,
+    ROW_ROTATION,
     ROW_COUNT,
 };
 
@@ -29,6 +33,9 @@ static struct
     lv_obj_t* power_text;
     lv_obj_t* home;
     lv_obj_t* home_text;
+    lv_obj_t* clear;
+    lv_obj_t* clear_text;
+    bool rotated;
     struct request_msg power_request;
 } sheet;
 
@@ -42,6 +49,14 @@ static void home_clicked(lv_event_t* e)
 {
     ARG_UNUSED(e);
     ui_send(&(struct request_msg){.action = ACTION_HOME_ALL});
+}
+
+static void clear_clicked(lv_event_t* e)
+{
+    ARG_UNUSED(e);
+    if (sheet.rotated) {
+        ui_send(&(struct request_msg){.action = ACTION_CLEAR_ROTATION});
+    }
 }
 
 static lv_obj_t* add_button(lv_event_cb_t cb, int32_t y, lv_obj_t** text)
@@ -59,6 +74,7 @@ void sheet_create(lv_obj_t* parent)
         "Power",
         "Homed",
         "Link",
+        "Rotation",
     };
 
     sheet.box = ui_box(parent, UI_BODY_X, UI_BODY_Y, UI_BODY_W, UI_TALL_H);
@@ -66,9 +82,6 @@ void sheet_create(lv_obj_t* parent)
     lv_obj_set_style_radius(sheet.box, UI_RADIUS, 0);
     ui_style_fill(sheet.box, C_S1);
     ui_style_outline(sheet.box, C_ACC, 2);
-
-    lv_obj_t* title = ui_label(sheet.box, &font_sans_14, C_TX2, "Machine");
-    lv_obj_set_pos(title, PAD, TITLE_Y);
 
     for (int i = 0; i < ROW_COUNT; i++) {
         lv_obj_t* name = ui_label(sheet.box, &font_sans_16, C_TX, titles[i]);
@@ -89,6 +102,17 @@ void sheet_create(lv_obj_t* parent)
         UI_TALL_H - PAD - 2 * BTN_H - UI_GAP,
         &sheet.power_text);
     lv_label_set_text(sheet.home_text, "Home all");
+    lv_obj_set_width(sheet.home, HALF_W);
+    lv_obj_set_style_text_font(sheet.home_text, &font_sans_16, 0);
+
+    sheet.clear =
+        add_button(clear_clicked, UI_TALL_H - PAD - BTN_H, &sheet.clear_text);
+    lv_obj_set_width(sheet.clear, HALF_W);
+    lv_obj_set_x(sheet.clear, PAD + HALF_W + UI_GAP);
+    lv_obj_set_style_text_font(sheet.clear_text, &font_sans_16, 0);
+    lv_obj_set_style_text_align(sheet.clear_text, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_line_space(sheet.clear_text, -2, 0);
+    lv_label_set_text(sheet.clear_text, "Clear\nrotation");
 
     lv_obj_set_hidden(sheet.box, true);
 }
@@ -133,6 +157,25 @@ static const char* power_text(enum machine_state state)
     return state == MACHINE_OFF ? "Off" : "On";
 }
 
+static void update_rotation(int32_t mdeg, bool on)
+{
+    char angle[ROT_LEN];
+    char text[ROT_LEN + 4];
+
+    sheet.rotated = mdeg != 0;
+    format_um(mdeg, angle, sizeof(angle));
+    snprintf(text, sizeof(text), "%s deg", angle);
+    set_value(
+        ROW_ROTATION,
+        sheet.rotated ? text : "None",
+        sheet.rotated ? C_WARN : C_TX2);
+
+    const bool ready = sheet.rotated && on;
+
+    ui_style_fill(sheet.clear, ready ? C_WARN_BG : C_S2);
+    lv_obj_set_style_text_color(sheet.clear_text, ready ? C_WARN : C_TX3, 0);
+}
+
 void sheet_update(const struct ui_view* v)
 {
     const struct machine_msg* m = &v->machine;
@@ -144,6 +187,8 @@ void sheet_update(const struct ui_view* v)
         ROW_LINK,
         m->link ? "Connected" : "Not connected",
         m->link ? C_OK : C_TX3);
+
+    update_rotation(m->probe.rotation_mdeg, on);
 
     if (on) {
         sheet.power_request = (struct request_msg){.action = ACTION_POWER_OFF};

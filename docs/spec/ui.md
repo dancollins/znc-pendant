@@ -10,7 +10,8 @@ the rest here is implementation choice.
 ## Layout
 
 - Top bar (32 px): battery on the left (hidden when there is no battery
-  reading), machine state centred, work offset and tool badges on the right.
+  reading), work offset and tool badges on the right, and the machine state
+  centred in the space between them.
   Tapping the bar opens the machine sheet.
 - Page body (228x190 at 6, 38); Jog's body runs down to the tabs (222 px).
 - Strip (28 px) above the tabs: a mini DRO on every page but Jog, the probing
@@ -45,8 +46,10 @@ While the panel covers the Jog page the wheel does not jog and shows no
 ### Machine sheet
 
 Tapping the top bar drops a sheet over the page body and strip: rows for
-power, homed and link, a Power on (green) or Power off (dark red) button, and
-Home all. Both need the dead-man. Tapping the bar again closes it.
+power, homed, link and the work offset's XY rotation, a Power on (green) or
+Power off (dark red) button, then Home all and Clear rotation (`G10 L2 P0 R0`)
+side by side. Clear rotation is amber while the offset is rotated, and grey and
+does nothing otherwise. All need the dead-man. Tapping the bar again closes it.
 
 ### Top bar
 
@@ -55,7 +58,9 @@ the bar fills with the state's colour: blue for IDLE, green for JOG and RUN,
 amber for MDI, PROBE, HOMING, HOLD and OFF, red for E-STOP. The tool badge shows the tool in
 the spindle (`T99` after Load probe), amber on dark amber, and is hidden for
 tool 0. The work offset badge (for example `G54`) sits to its left, light on
-grey, and is hidden while a message shows so the message has room.
+grey, and is hidden while a message shows so the message has room. While the
+offset is rotated the badge reads `G54R` in amber on the same grey; the machine
+sheet gives the angle.
 
 Messages replace the state in the top bar for 1.5 s, at the same bar height;
 text too wide for 20 px drops to 16 px. `HOLD BUTTON`, `BUSY`,

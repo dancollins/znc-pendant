@@ -7,10 +7,14 @@
 
 #define WIRE_PENDANT_TYPE 0x11
 #define WIRE_HOST_TYPE 0x21
-#define WIRE_PENDANT_LEN 13
+#define WIRE_PENDANT_LEN 33
 #define WIRE_HOST_LEN 75
 #define WIRE_MACHINE_HOMED 0x01
+#define WIRE_SPINDLE_CW 0x02
+#define WIRE_SPINDLE_CCW 0x04
 #define WIRE_PAGE_SIZE 32
+#define WIRE_PARAM_COUNT 4
+#define WIRE_PROBE_ZERO 0x80
 #define WIRE_MESSAGE_HEADER 2
 #define WIRE_MESSAGE_CHUNK (WIRE_PAGE_SIZE - WIRE_MESSAGE_HEADER)
 #define WIRE_MESSAGE_PARTS 3
@@ -29,6 +33,7 @@ enum wire_page
     WIRE_PAGE_MESSAGE_0,
     WIRE_PAGE_MESSAGE_1,
     WIRE_PAGE_MESSAGE_2,
+    WIRE_PAGE_SPINDLE,
     WIRE_PAGE_COUNT,
 };
 
@@ -37,12 +42,16 @@ struct pendant_state
     uint8_t seq;
     bool deadman;
     bool jog_page;
+    bool spindle_edit;
     uint8_t axis;
     uint8_t step;
     int32_t jog_count;
     uint16_t action_id;
     uint8_t action;
     uint8_t arg;
+    uint16_t spindle_rpm;
+    uint16_t spindle_override;
+    int32_t params[WIRE_PARAM_COUNT];
 };
 
 struct host_state

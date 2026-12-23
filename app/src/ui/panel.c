@@ -1,19 +1,23 @@
 #include "panel.h"
 
 #include "fonts/font_sans_14.h"
+#include "fonts/font_sans_16.h"
 #include "fonts/font_sans_20.h"
 #include "theme.h"
 #include "widgets.h"
 
 #define PAD 12
-#define TITLE_Y 28
-#define DETAIL_Y 64
+#define TITLE_Y 40
+#define DETAIL_Y 76
 #define BTN_H 56
 #define INNER_W (UI_BODY_W - 2 * PAD)
+#define STEP_COUNT 2
+#define STEP_W ((UI_BODY_W - UI_GAP) / STEP_COUNT)
 
 enum panel_kind
 {
     PANEL_NONE,
+    PANEL_POWER,
     PANEL_NOT_HOMED,
     PANEL_HOMING,
     PANEL_PAUSED,
@@ -26,6 +30,9 @@ static struct
     lv_obj_t* detail;
     lv_obj_t* button;
     lv_obj_t* button_text;
+    lv_obj_t* steps;
+    lv_obj_t* step_boxes[STEP_COUNT];
+    lv_obj_t* step_labels[STEP_COUNT];
     struct request_msg request;
 } panel;
 
@@ -35,9 +42,29 @@ static void button_clicked(lv_event_t* e)
     ui_send(&panel.request);
 }
 
+static void create_steps(lv_obj_t* parent)
+{
+    static const char* const names[STEP_COUNT] = {"1  Power on", "2  Home all"};
+
+    panel.steps = ui_box(parent, UI_BODY_X, UI_TAB_Y, UI_BODY_W, UI_TAB_H);
+    lv_obj_set_clickable(panel.steps, true);
+    ui_style_fill(panel.steps, C_BG);
+    for (int i = 0; i < STEP_COUNT; i++) {
+        lv_obj_t* step =
+            ui_box(panel.steps, i * (STEP_W + UI_GAP), 0, STEP_W, UI_TAB_H);
+
+        lv_obj_set_style_radius(step, UI_RADIUS, 0);
+        ui_style_fill(step, C_S2);
+        panel.step_boxes[i] = step;
+        panel.step_labels[i] = ui_label(step, &font_sans_16, C_TX3, names[i]);
+        lv_obj_center(panel.step_labels[i]);
+    }
+    lv_obj_set_hidden(panel.steps, true);
+}
+
 void panel_create(lv_obj_t* parent)
 {
-    panel.box = ui_box(parent, UI_BODY_X, UI_BODY_Y, UI_BODY_W, UI_BODY_H);
+    panel.box = ui_box(parent, UI_BODY_X, UI_BODY_Y, UI_BODY_W, UI_TALL_H);
     lv_obj_set_clickable(panel.box, true);
     lv_obj_set_style_radius(panel.box, UI_RADIUS, 0);
     ui_style_fill(panel.box, C_S1);
@@ -55,7 +82,7 @@ void panel_create(lv_obj_t* parent)
     panel.button = ui_button(
         panel.box,
         PAD,
-        UI_BODY_H - PAD - BTN_H,
+        UI_TALL_H - PAD - BTN_H,
         INNER_W,
         BTN_H,
         button_clicked,
@@ -64,6 +91,19 @@ void panel_create(lv_obj_t* parent)
     lv_obj_center(panel.button_text);
 
     lv_obj_set_hidden(panel.box, true);
+    create_steps(parent);
+}
+
+static bool powered_off(enum machine_state state)
+{
+    switch (state) {
+        case MACHINE_ESTOP:
+        case MACHINE_OFF:
+        case MACHINE_ALARM:
+            return true;
+        default:
+            return false;
+    }
 }
 
 static enum panel_kind kind_for(const struct machine_msg* m)
@@ -77,6 +117,9 @@ static enum panel_kind kind_for(const struct machine_msg* m)
     if (m->state == MACHINE_HOMING) {
         return PANEL_HOMING;
     }
+    if (powered_off(m->state)) {
+        return PANEL_POWER;
+    }
     return m->homed ? PANEL_NONE : PANEL_NOT_HOMED;
 }
 
@@ -86,14 +129,6 @@ static void show_button(const char* text, lv_color_t fill, lv_color_t color)
     ui_style_fill(panel.button, fill);
     lv_label_set_text(panel.button_text, text);
     lv_obj_set_style_text_color(panel.button_text, color, 0);
-}
-
-static const char* not_homed_detail(enum machine_state state)
-{
-    if (state == MACHINE_ALARM) {
-        return "Turn the machine on first";
-    }
-    return "Hold the button to home";
 }
 
 static const char* paused_detail(const struct machine_msg* m)
@@ -107,16 +142,42 @@ static const char* paused_detail(const struct machine_msg* m)
     return "Resume when ready";
 }
 
+static void show_steps(enum panel_kind kind)
+{
+    const int current = kind == PANEL_POWER ? 0 : 1;
+
+    lv_obj_set_hidden(panel.steps, kind == PANEL_PAUSED || kind == PANEL_NONE);
+    for (int i = 0; i < STEP_COUNT; i++) {
+        const bool now = i == current;
+        const bool done = i < current;
+
+        ui_style_outline(panel.step_boxes[i], C_ACC, now ? 2 : 0);
+        lv_obj_set_style_text_color(
+            panel.step_labels[i],
+            done ? C_OK : (now ? C_TX : C_TX3),
+            0);
+    }
+}
+
 bool panel_update(const struct ui_view* v, bool shown_on_page)
 {
     const struct machine_msg* m = &v->machine;
     const enum panel_kind kind = shown_on_page ? kind_for(m) : PANEL_NONE;
 
     lv_obj_set_hidden(panel.box, kind == PANEL_NONE);
+    show_steps(kind);
     switch (kind) {
+        case PANEL_POWER:
+            lv_label_set_text(
+                panel.title,
+                m->state == MACHINE_OFF ? "MACHINE OFF" : "E-STOP");
+            lv_label_set_text(panel.detail, "Hold the button to power on");
+            panel.request = (struct request_msg){.action = ACTION_POWER_ON};
+            show_button("Power on", C_OK, C_BG);
+            break;
         case PANEL_NOT_HOMED:
             lv_label_set_text(panel.title, "NOT HOMED");
-            lv_label_set_text(panel.detail, not_homed_detail(m->state));
+            lv_label_set_text(panel.detail, "Hold the button to home");
             panel.request = (struct request_msg){.action = ACTION_HOME_ALL};
             show_button("Home all", C_ACC_FILL, C_WHITE);
             break;

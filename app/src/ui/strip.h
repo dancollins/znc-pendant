@@ -7,6 +7,6 @@
 #include "ui_internal.h"
 
 void strip_create(lv_obj_t* parent);
-void strip_update(const struct ui_view* v, bool jog_page);
+void strip_update(const struct ui_view* v, bool shown);
 
 #endif

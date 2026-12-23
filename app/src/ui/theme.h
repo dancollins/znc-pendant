@@ -17,9 +17,11 @@
 #define C_ACC_BG lv_color_hex(0x1e2f54)
 #define C_WHITE lv_color_hex(0xffffff)
 #define C_OK lv_color_hex(0x3ecf8e)
+#define C_OK_BG lv_color_hex(0x173d2c)
 #define C_WARN lv_color_hex(0xf2b441)
 #define C_WARN_BG lv_color_hex(0x493c25)
 #define C_ALARM lv_color_hex(0xff6166)
+#define C_ALARM_BG lv_color_hex(0x4a1d20)
 #define C_AX_X lv_color_hex(0xff6b6b)
 #define C_AX_Y lv_color_hex(0x4cd28a)
 #define C_AX_Z lv_color_hex(0x6aa8ff)
@@ -38,5 +40,7 @@
 #define UI_STRIP_H 28
 #define UI_STRIP_Y (UI_TAB_Y - UI_GAP - UI_STRIP_H)
 #define UI_BODY_H (UI_STRIP_Y - UI_GAP - UI_BODY_Y)
+#define UI_TALL_H (UI_TAB_Y - UI_GAP - UI_BODY_Y)
+#define UI_COVER_H (UI_H - UI_PAD - UI_BODY_Y)
 
 #endif

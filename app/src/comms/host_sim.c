@@ -17,7 +17,13 @@ LOG_MODULE_REGISTER(host_sim, LOG_LEVEL_INF);
 #define PROBE_MS 1500
 #define HOME_MS 1500
 #define SAFE_Z_UM 25000
+#define POWER_MS 600
+#define SIM_MIN_RPM 6000
+#define SIM_MAX_RPM 24000
+#define SIM_MIN_OVERRIDE 50
+#define SIM_MAX_OVERRIDE 200
 #define SIM_FILE "bracket-v3.ngc"
+#define SIM_ANGLE_MDEG 1250
 
 enum sim_state
 {
@@ -41,8 +47,15 @@ static struct
     int64_t busy_until;
     bool busy_request;
     bool homed;
+    bool powered;
     bool paused;
+    enum spindle_dir spindle_dir;
+    uint16_t spindle_rpm;
+    uint16_t spindle_override;
+    uint16_t last_rpm;
+    uint16_t last_override;
     uint16_t paused_id;
+    int32_t rotation_mdeg;
     uint8_t seq;
     uint8_t page;
     struct machine_message message;
@@ -59,6 +72,11 @@ static void start(const struct pendant_state* p)
     sim.last_count = p->jog_count;
     sim.tool = 1;
     sim.homed = true;
+    sim.powered = true;
+    sim.spindle_rpm = SIM_MIN_RPM;
+    sim.spindle_override = 100;
+    sim.last_rpm = p->spindle_rpm;
+    sim.last_override = p->spindle_override;
     smf_set_initial(SMF_CTX(&sim), &sim_states[SIM_IDLE]);
 }
 
@@ -113,6 +131,13 @@ void host_sim_unhome(void)
     sim.homed = false;
 }
 
+void host_sim_power_off(void)
+{
+    sim.powered = false;
+    sim.homed = false;
+    sim.spindle_dir = SPINDLE_OFF;
+}
+
 void host_sim_message(enum message_kind kind, const char* text)
 {
     sim.message.id = sim.message.id == UINT8_MAX ? 1 : sim.message.id + 1;
@@ -120,25 +145,77 @@ void host_sim_message(enum message_kind kind, const char* text)
     strncpy(sim.message.text, text, sizeof(sim.message.text) - 1);
 }
 
-static uint8_t probe_axes(uint8_t target)
+static uint8_t grid_axes(uint8_t target)
 {
-    if (target == PROBE_TOP) {
+    const uint8_t grid = target % PROBE_GRID_COUNT;
+
+    if (grid == PROBE_TOP) {
         return BIT(AXIS_Z);
     }
-    if (target == PROBE_LEFT || target == PROBE_RIGHT) {
+    if (grid == PROBE_LEFT || grid == PROBE_RIGHT) {
         return BIT(AXIS_X);
     }
-    if (target == PROBE_BACK || target == PROBE_FRONT) {
+    if (grid == PROBE_BACK || grid == PROBE_FRONT) {
         return BIT(AXIS_Y);
     }
     return BIT(AXIS_X) | BIT(AXIS_Y);
 }
 
-static void probe(uint8_t target, uint8_t mode)
+static uint8_t probe_axes(uint8_t target)
+{
+    if (target < PROBE_BOSS) {
+        return grid_axes(target);
+    }
+    switch (target) {
+        case PROBE_BOSS:
+        case PROBE_HOLE:
+            return BIT(AXIS_X) | BIT(AXIS_Y);
+        case PROBE_WEB_X:
+        case PROBE_SLOT_X:
+            return BIT(AXIS_X);
+        case PROBE_WEB_Y:
+        case PROBE_SLOT_Y:
+            return BIT(AXIS_Y);
+        default:
+            return 0;
+    }
+}
+
+static bool probe_other(uint8_t target, bool zero)
+{
+    if (target >= PROBE_ANGLE_FRONT && target <= PROBE_ANGLE_RIGHT) {
+        if (zero) {
+            sim.rotation_mdeg = SIM_ANGLE_MDEG;
+            host_sim_message(
+                MESSAGE_INFO,
+                "probe_angle: rotation set to 1.250");
+        } else {
+            host_sim_message(
+                MESSAGE_INFO,
+                "probe_angle: face at 1.250 deg, 3 points");
+        }
+        return true;
+    }
+    if (target == PROBE_CALIBRATE) {
+        host_sim_message(MESSAGE_INFO, "probe_calibrate: X 1.987, Y 1.991");
+        return true;
+    }
+    if (target == PROBE_RUNOUT) {
+        host_sim_message(MESSAGE_INFO, "probe_runout: runout 0.004");
+        return true;
+    }
+    return false;
+}
+
+static void probe(uint8_t target, bool zero)
 {
     static const char names[AXIS_COUNT] = {'X', 'Y', 'Z'};
     const uint8_t axes = probe_axes(target);
     char text[BUS_MESSAGE_LEN] = "Probe:";
+
+    if (probe_other(target, zero)) {
+        return;
+    }
     size_t len = strlen(text);
 
     for (int i = 0; i < AXIS_COUNT; i++) {
@@ -155,20 +232,58 @@ static void probe(uint8_t target, uint8_t mode)
             um < 0 ? "-" : "",
             abs(um) / 1000,
             abs(um) % 1000);
-        if (mode == PROBE_ZERO) {
+        if (zero) {
             sim.offset_um[i] = sim.machine_um[i];
         }
     }
     snprintf(
         &text[len],
         sizeof(text) - len,
-        mode == PROBE_ZERO ? ", zero set" : ", measured");
+        zero ? ", zero set" : ", measured");
     host_sim_message(MESSAGE_INFO, text);
+}
+
+static void run_spindle(const struct pendant_state* p)
+{
+    if (p->arg > SPINDLE_CCW ||
+        (p->arg != SPINDLE_OFF && sim.tool == PROBE_TOOL)) {
+        sim.result = RESULT_REJECTED;
+        return;
+    }
+    sim.spindle_dir = (enum spindle_dir)p->arg;
+    if (sim.spindle_dir != SPINDLE_OFF) {
+        sim.spindle_rpm = CLAMP(p->spindle_rpm, SIM_MIN_RPM, SIM_MAX_RPM);
+    }
+    LOG_INF("spindle %u at %u rpm", p->arg, sim.spindle_rpm);
+    sim.result = RESULT_DONE;
 }
 
 static void run_action(const struct pendant_state* p)
 {
     const uint8_t axis = p->arg;
+
+    if (p->action == ACTION_POWER_ON) {
+        LOG_INF("power on");
+        sim.powered = true;
+        busy(MACHINE_OFF, POWER_MS);
+        sim.result = RESULT_DONE;
+        return;
+    }
+    if (p->action == ACTION_POWER_OFF) {
+        LOG_INF("power off");
+        host_sim_power_off();
+        sim.paused = false;
+        sim.result = RESULT_DONE;
+        return;
+    }
+    if (!sim.powered) {
+        sim.result = RESULT_REJECTED;
+        return;
+    }
+    if (p->action == ACTION_SPINDLE) {
+        run_spindle(p);
+        return;
+    }
 
     if (p->action == ACTION_RESUME) {
         sim.result = sim.paused ? RESULT_DONE : RESULT_REJECTED;
@@ -219,12 +334,29 @@ static void run_action(const struct pendant_state* p)
             sim.paused_id = p->action_id;
             sim.result = RESULT_PENDING;
             return;
-        case ACTION_PROBE:
-            LOG_INF("probe target %u mode %u", p->arg & 0x0F, p->arg >> 4);
-            probe(p->arg & 0x0F, p->arg >> 4);
+        case ACTION_PROBE: {
+            const uint8_t target = p->arg & ~WIRE_PROBE_ZERO;
+
+            if (target >= PROBE_TARGET_COUNT) {
+                sim.result = RESULT_REJECTED;
+                return;
+            }
+            LOG_INF(
+                "probe target %u params %d %d %d %d",
+                target,
+                p->params[0],
+                p->params[1],
+                p->params[2],
+                p->params[3]);
+            probe(target, (p->arg & WIRE_PROBE_ZERO) != 0);
             busy(MACHINE_PROBE, PROBE_MS);
             sim.result = RESULT_DONE;
             return;
+        }
+        case ACTION_CLEAR_ROTATION:
+            LOG_INF("clear rotation");
+            sim.rotation_mdeg = 0;
+            break;
         default:
             sim.result = RESULT_REJECTED;
             return;
@@ -233,10 +365,28 @@ static void run_action(const struct pendant_state* p)
     sim.result = RESULT_DONE;
 }
 
+static void edit_spindle(const struct pendant_state* p)
+{
+    const bool live = p->deadman && p->spindle_edit && sim.powered;
+
+    if (live && p->spindle_rpm != sim.last_rpm &&
+        sim.spindle_dir != SPINDLE_OFF) {
+        sim.spindle_rpm = CLAMP(p->spindle_rpm, SIM_MIN_RPM, SIM_MAX_RPM);
+    }
+    if (live && p->spindle_override != sim.last_override) {
+        sim.spindle_override =
+            CLAMP(p->spindle_override, SIM_MIN_OVERRIDE, SIM_MAX_OVERRIDE);
+    }
+    sim.last_rpm = p->spindle_rpm;
+    sim.last_override = p->spindle_override;
+}
+
 static void handle(const struct pendant_state* p)
 {
     const int32_t delta =
         (int32_t)((uint32_t)p->jog_count - (uint32_t)sim.last_count);
+
+    edit_spindle(p);
 
     sim.last_count = p->jog_count;
     if (delta != 0 && sim.homed && p->deadman && p->jog_page &&
@@ -271,10 +421,19 @@ void host_sim_exchange(const struct pendant_state* p, struct host_state* h)
         .action_ack = sim.handled_id,
         .action_result = sim.result,
         .feed_override = 100,
-        .spindle_override = 100,
+        .spindle_override = sim.spindle_override,
+        .spindle_rpm = sim.spindle_rpm,
         .tool = sim.tool,
         .page = sim.page,
     };
+    if (!sim.powered) {
+        h->state = MACHINE_ESTOP;
+    }
+    if (sim.spindle_dir == SPINDLE_CW) {
+        h->flags |= WIRE_SPINDLE_CW;
+    } else if (sim.spindle_dir == SPINDLE_CCW) {
+        h->flags |= WIRE_SPINDLE_CCW;
+    }
     if (sim.homed && sim.reported != MACHINE_HOMING) {
         h->flags |= WIRE_MACHINE_HOMED;
     }
@@ -290,9 +449,18 @@ void host_sim_exchange(const struct pendant_state* p, struct host_state* h)
         sys_put_le16(300, &h->page_data[2]);
         sys_put_le16(200, &h->page_data[4]);
         sys_put_le16(1000, &h->page_data[6]);
+        h->page_data[8] = 3;
+        sys_put_le32((uint32_t)sim.rotation_mdeg, &h->page_data[9]);
     } else if (sim.page == WIRE_PAGE_PROMPT && sim.paused) {
         snprintf((char*)h->page_data, WIRE_PAGE_SIZE, "Load tool %u", sim.tool);
-    } else if (sim.page >= WIRE_PAGE_MESSAGE_0) {
+    } else if (sim.page == WIRE_PAGE_SPINDLE) {
+        sys_put_le16(SIM_MIN_RPM, &h->page_data[0]);
+        sys_put_le16(SIM_MAX_RPM, &h->page_data[2]);
+        sys_put_le16(SIM_MIN_RPM, &h->page_data[4]);
+        sys_put_le16(SIM_MIN_OVERRIDE, &h->page_data[6]);
+        sys_put_le16(SIM_MAX_OVERRIDE, &h->page_data[8]);
+    } else if (
+        sim.page >= WIRE_PAGE_MESSAGE_0 && sim.page <= WIRE_PAGE_MESSAGE_2) {
         const unsigned int part = sim.page - WIRE_PAGE_MESSAGE_0;
 
         h->page_data[0] = sim.message.id;

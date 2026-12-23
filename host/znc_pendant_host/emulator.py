@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import List, Optional
 
 from .component import EPSILON_S, next_deadline
 from .protocol import (
+    PARAM_COUNT,
     PENDANT_PERIOD_S,
     Action,
     HostFrame,
@@ -24,10 +25,11 @@ class PendantEmulator:
         self._next_id = first_action_id
         self._next_tx: Optional[float] = None
 
-    def press(self, action: Action, arg: int = 0) -> int:
+    def press(self, action: Action, arg: int = 0, params: Optional[List[int]] = None) -> int:
         self.state.action_id = self._next_id
         self.state.action = action
         self.state.arg = arg
+        self.state.params = list(params or [0] * PARAM_COUNT)
         self._next_id = self._next_id % 0xFFFF + 1
         return self.state.action_id
 

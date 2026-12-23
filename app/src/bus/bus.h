@@ -25,6 +25,8 @@ enum machine_state
     MACHINE_ALARM,
     MACHINE_MDI,
     MACHINE_HOMING,
+    MACHINE_ESTOP,
+    MACHINE_OFF,
     MACHINE_STATE_COUNT,
 };
 
@@ -39,6 +41,17 @@ enum action
     ACTION_PROBE,
     ACTION_HOME_ALL,
     ACTION_RESUME,
+    ACTION_POWER_ON,
+    ACTION_POWER_OFF,
+    ACTION_SPINDLE,
+    ACTION_CLEAR_ROTATION,
+};
+
+enum spindle_dir
+{
+    SPINDLE_OFF,
+    SPINDLE_CW,
+    SPINDLE_CCW,
 };
 
 enum probe_target
@@ -52,8 +65,32 @@ enum probe_target
     PROBE_FRONT_LEFT,
     PROBE_FRONT,
     PROBE_FRONT_RIGHT,
+    PROBE_IN_BACK_LEFT,
+    PROBE_IN_BACK,
+    PROBE_IN_BACK_RIGHT,
+    PROBE_IN_LEFT,
+    PROBE_IN_FLOOR,
+    PROBE_IN_RIGHT,
+    PROBE_IN_FRONT_LEFT,
+    PROBE_IN_FRONT,
+    PROBE_IN_FRONT_RIGHT,
+    PROBE_BOSS,
+    PROBE_HOLE,
+    PROBE_WEB_X,
+    PROBE_WEB_Y,
+    PROBE_SLOT_X,
+    PROBE_SLOT_Y,
+    PROBE_ANGLE_FRONT,
+    PROBE_ANGLE_LEFT,
+    PROBE_ANGLE_BACK,
+    PROBE_ANGLE_RIGHT,
+    PROBE_CALIBRATE,
+    PROBE_RUNOUT,
     PROBE_TARGET_COUNT,
 };
+
+#define PROBE_GRID_COUNT 9
+#define PROBE_PARAM_COUNT 4
 
 enum probe_mode
 {
@@ -84,6 +121,9 @@ struct controls_msg
     enum axis axis;
     uint8_t step;
     int32_t jog_count;
+    bool spindle_edit;
+    uint16_t spindle_rpm;
+    uint16_t spindle_override;
 };
 
 struct request_msg
@@ -93,6 +133,8 @@ struct request_msg
     enum axis axis;
     enum probe_target target;
     enum probe_mode mode;
+    enum spindle_dir dir;
+    int32_t params[PROBE_PARAM_COUNT];
 };
 
 #define BUS_LIMIT_MIN(axis) BIT(2 * (axis))
@@ -104,6 +146,17 @@ struct probe_settings
     uint16_t depth_cmm;
     uint16_t step_out_cmm;
     uint16_t max_seek_cmm;
+    uint8_t cal_touches;
+    int32_t rotation_mdeg;
+};
+
+struct spindle_settings
+{
+    uint16_t min_rpm;
+    uint16_t max_rpm;
+    uint16_t default_rpm;
+    uint16_t min_override;
+    uint16_t max_override;
 };
 
 enum message_kind
@@ -142,6 +195,8 @@ struct machine_msg
     struct probe_settings probe;
     char prompt[BUS_TEXT_LEN];
     struct machine_message message;
+    enum spindle_dir spindle_dir;
+    struct spindle_settings spindle;
 };
 
 struct power_msg

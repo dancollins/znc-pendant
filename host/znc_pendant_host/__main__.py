@@ -31,7 +31,9 @@ def main() -> None:
     else:
         from .sim_backend import SimMachine
 
-        machine = SimMachine(program=a.sim_program, probe_error=a.sim_probe_error)
+        machine = SimMachine(
+            program=a.sim_program, probe_error=a.sim_probe_error, powered=a.sim_program
+        )
 
     transport = SerialTransport(a.port)
     component = Component(transport, machine, commands=parse_overrides(a.command))

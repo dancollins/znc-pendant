@@ -60,8 +60,10 @@ static lv_color_t state_color(enum machine_state state)
         case MACHINE_PROBE:
         case MACHINE_MDI:
         case MACHINE_HOMING:
+        case MACHINE_OFF:
             return C_WARN;
         case MACHINE_ALARM:
+        case MACHINE_ESTOP:
             return C_ALARM;
         default:
             return C_TX3;
@@ -97,10 +99,10 @@ static int32_t right_width(void)
     int32_t w = 0;
 
     if (!lv_obj_is_hidden(bar.tool.box)) {
-        w += lv_obj_get_width(bar.tool.box);
+        w += lv_obj_get_width(bar.tool.box) + BADGE_GAP;
     }
     if (!lv_obj_is_hidden(bar.wcs.box)) {
-        w += lv_obj_get_width(bar.wcs.box) + (w > 0 ? BADGE_GAP : 0);
+        w += lv_obj_get_width(bar.wcs.box) + BADGE_GAP;
     }
     return w;
 }
@@ -268,10 +270,12 @@ static void create_badge(struct badge* b)
     lv_obj_set_hidden(b->box, true);
 }
 
-void top_bar_create(lv_obj_t* parent)
+void top_bar_create(lv_obj_t* parent, lv_event_cb_t on_state)
 {
     bar.box = ui_box(parent, 0, 0, UI_W, UI_BAR_H);
     lv_obj_set_style_border_side(bar.box, LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_set_clickable(bar.box, true);
+    lv_obj_add_event_cb(bar.box, on_state, LV_EVENT_CLICKED, NULL);
 
     battery_create(
         &bar.battery,

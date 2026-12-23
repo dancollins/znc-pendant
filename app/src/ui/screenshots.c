@@ -7,6 +7,7 @@
 #include "bus/bus.h"
 #include "comms/host_sim.h"
 #include "input/input.h"
+#include "pages/pages.h"
 #include "ui.h"
 #include "ui_internal.h"
 
@@ -58,6 +59,12 @@ static void shot(const char* name)
     lv_draw_buf_destroy(buf);
 }
 
+static void send(struct request_msg request)
+{
+    settle();
+    ui_send(&request);
+}
+
 void screenshots_run(void)
 {
     const struct power_msg power = {.battery_pct = 80};
@@ -79,57 +86,125 @@ void screenshots_run(void)
     shot("04-jog-blocked");
     k_msleep(1600);
 
-    ui_show_page(UI_PAGE_PROBE);
-    shot("05-probe");
+    ui_show_page(UI_PAGE_PROBE_GRID);
+    shot("05-probe-grid");
 
+    ui_open_probe(PROBE_KIND_OUTSIDE);
     ui_probe_select(PROBE_FRONT_LEFT);
-    shot("06-probe-corner");
+    shot("06-probe-outside");
 
-    ui_probe_select(PROBE_TOP);
-    shot("07-probe-top");
+    ui_open_probe(PROBE_KIND_INSIDE);
+    ui_probe_select(PROBE_BACK_LEFT);
+    shot("07-probe-inside");
 
-    ui_probe_select(PROBE_LEFT);
-    shot("08-probe-edge");
+    ui_open_probe(PROBE_KIND_TOP);
+    shot("08-probe-top");
+
+    probe_setup_turn(SETUP_SIZE_X, 25, 1);
+    ui_open_probe(PROBE_KIND_HOLE);
+    shot("09-probe-hole");
+
+    probe_setup_turn(SETUP_SIZE_X, 15, 1);
+    probe_setup_turn(SETUP_SIZE_Y, -15, 1);
+    ui_open_probe(PROBE_KIND_BOSS);
+    shot("10-probe-boss");
+
+    ui_open_probe(PROBE_KIND_WEB);
+    shot("11-probe-web");
+
+    ui_open_probe(PROBE_KIND_SLOT);
+    ui_probe_select(AXIS_Y);
+    shot("12-probe-slot");
+
+    probe_setup_turn(SETUP_SPACING, 50, 1);
+    ui_open_probe(PROBE_KIND_ANGLE);
+    ui_probe_select(0);
+    shot("13-probe-angle");
+
+    probe_setup_turn(SETUP_PIN, 12, 3);
+    ui_open_probe(PROBE_KIND_CALIBRATE);
+    shot("14-probe-calibrate");
+
+    ui_show_page(UI_PAGE_ZERO);
+    shot("15-probe-zero");
+
+    ui_show_page(UI_PAGE_PROBE_SETUP);
+    ui_setup_edit(SETUP_SIZE_X);
+    shot("16-probe-setup");
+
+    ui_setup_screen(1);
+    shot("17-probe-setup-2");
+    ui_setup_screen(0);
+
+    ui_show_page(UI_PAGE_MENU);
+    shot("18-menu");
+
+    ui_show_page(UI_PAGE_SPINDLE);
+    shot("19-spindle");
+
+    ui_spindle_edit(true);
+    input_wheel(25);
+    shot("20-spindle-edit");
+
+    ui_spindle_edit(false);
+    input_set_deadman(true);
+    send((struct request_msg){.action = ACTION_SPINDLE, .dir = SPINDLE_CW});
+    k_msleep(100);
+    ui_spindle_edit(true);
+    input_wheel(40);
+    k_msleep(100);
+    shot("21-spindle-running");
+
+    ui_spindle_edit(false);
+    send((struct request_msg){.action = ACTION_SPINDLE, .dir = SPINDLE_OFF});
+    k_msleep(100);
+    input_set_deadman(false);
+    ui_show_page(UI_PAGE_JOG);
+    ui_toggle_sheet();
+    shot("22-machine-sheet");
+
+    ui_toggle_sheet();
+    ui_show_page(UI_PAGE_SETTINGS);
+    shot("23-settings");
+
+    ui_show_page(UI_PAGE_JOG);
+    input_set_deadman(true);
+    send((struct request_msg){.action = ACTION_LOAD_PROBE});
+    k_msleep(100);
+    shot("24-paused");
+
+    send((struct request_msg){.action = ACTION_RESUME});
+    k_msleep(600);
+    host_sim_power_off();
+    input_set_deadman(false);
+    k_msleep(100);
+    shot("25-power-off");
 
     input_set_deadman(true);
-    ui_probe_select(PROBE_BACK_RIGHT);
-    shot("09-probe-live");
+    send((struct request_msg){.action = ACTION_POWER_ON});
+    k_msleep(800);
+    input_set_deadman(false);
+    shot("26-not-homed");
 
-    ui_show_page(UI_PAGE_ZERO);
-    shot("10-zero");
-
-    ui_show_page(UI_PAGE_SETUP);
-    shot("11-setup");
-
-    ui_show_page(UI_PAGE_ZERO);
-    ui_send(&(struct request_msg){.action = ACTION_LOAD_PROBE});
+    input_set_deadman(true);
+    send((struct request_msg){.action = ACTION_HOME_ALL});
     k_msleep(100);
-    shot("12-paused");
-
-    ui_send(&(struct request_msg){.action = ACTION_RESUME});
-    k_msleep(600);
-    host_sim_unhome();
-    ui_show_page(UI_PAGE_JOG);
-    shot("13-not-homed");
-
-    ui_send(&(struct request_msg){.action = ACTION_HOME_ALL});
-    k_msleep(100);
-    shot("14-homing");
+    shot("27-homing");
 
     k_msleep(1600);
-    ui_show_page(UI_PAGE_PROBE);
-    ui_send(&(struct request_msg){
+    ui_open_probe(PROBE_KIND_TOP);
+    send((struct request_msg){
         .action = ACTION_PROBE,
         .target = PROBE_TOP,
         .mode = PROBE_MEASURE,
     });
     k_msleep(300);
-    shot("15-message");
+    shot("28-message");
 
     ui_tap_popup();
     host_sim_message(MESSAGE_ERROR, "probe: no contact within [PROBE]MAX_SEEK");
     k_msleep(300);
-    shot("16-error");
+    shot("29-error");
 
     nsi_exit(0);
 }

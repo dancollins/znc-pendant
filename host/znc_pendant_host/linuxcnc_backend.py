@@ -9,8 +9,8 @@ import threading
 import time
 from typing import Dict, List, Optional
 
-from .machine import Machine, Message, ProbeSettings, Status, fill_ini
-from .protocol import MessageKind, Result, State, wrap_s32
+from .machine import Machine, Message, ProbeSettings, SpindleSettings, Status, fill_ini
+from .protocol import MessageKind, Result, SpindleDir, State, wrap_s32
 
 DEFAULT_ALONG_MM = 5.0
 LIMIT_EPS_MM = 0.001
@@ -28,6 +28,14 @@ MESSAGE_ADDR = ("127.0.0.1", 47661)
 MESSAGE_GRACE_S = 1.0
 MESSAGE_BYTES = 4096
 TOOL_CHANGE = re.compile(r"\bM0*6\b", re.IGNORECASE)
+POWER_RESETS = 3
+POWER_WAIT_S = 1.5
+PROBE_TOOL = 99
+ESTOP_STUCK = (
+    "Power on failed: still in E-stop. Check the E-stop is out and the contactor is on."
+)
+NOT_ON = "Power on failed: the machine did not switch on."
+
 
 
 class LinuxCNCMachine(Machine):
@@ -51,6 +59,10 @@ class LinuxCNCMachine(Machine):
         self._stat = linuxcnc.stat()
         self._cmd = linuxcnc.command()
         self._resume_cmd = linuxcnc.command()
+        self._live_cmd = linuxcnc.command()
+        self._live_stat = linuxcnc.stat()
+        self._spindle = read_spindle_settings(self._ini)
+        self._own_messages: List[Message] = []
         self._beat = False
         self._last_counts: Optional[int] = None
         self._axis_counts = [0] * len(AXES)
@@ -105,8 +117,128 @@ class LinuxCNCMachine(Machine):
         with self._lock:
             self._results[request_id] = result
 
+    def power(self, request_id: int, on: bool) -> None:
+        if on:
+            self._start(request_id, self._run_power_on)
+            return
+        lc = self._lc
+        result = Result.FAILED
+        try:
+            self._live_cmd.state(lc.STATE_OFF)
+            result = Result.DONE
+        except Exception as exc:
+            log.error("power off failed: %s", exc)
+        with self._lock:
+            self._results[request_id] = result
+
+    def spindle(self, request_id: int, direction: SpindleDir, rpm: int) -> None:
+        self._start(request_id, self._run_spindle, direction, rpm)
+
+    def spindle_speed(self, rpm: int) -> None:
+        lc = self._lc
+        s = self._live_stat
+        try:
+            s.poll()
+            spindle = s.spindle[0] if s.spindle else {}
+            direction = spindle.get("direction", 0)
+            if (
+                s.task_state != lc.STATE_ON
+                or s.task_mode != lc.MODE_MANUAL
+                or s.interp_state != lc.INTERP_IDLE
+                or direction == 0
+            ):
+                return
+            rpm = clamp_rpm(rpm, self._spindle)
+            forward = lc.SPINDLE_FORWARD if direction > 0 else lc.SPINDLE_REVERSE
+            self._live_cmd.spindle(forward, float(rpm), 0)
+        except Exception as exc:
+            log.error("spindle speed failed: %s", exc)
+
+    def spindle_override(self, percent: int) -> None:
+        lc = self._lc
+        s = self._live_stat
+        sp = self._spindle
+        try:
+            s.poll()
+            if s.task_state != lc.STATE_ON:
+                return
+            percent = max(sp.min_override, min(sp.max_override, percent))
+            self._live_cmd.spindleoverride(percent / 100.0, 0)
+        except Exception as exc:
+            log.error("spindle override failed: %s", exc)
+
+    def _post(self, kind: MessageKind, text: str) -> None:
+        with self._lock:
+            self._own_messages.append(Message(kind, text))
+
+    def _run_power_on(self, request_id: int) -> None:
+        lc = self._lc
+        stat = lc.stat()
+        result = Result.FAILED
+        try:
+            stat.poll()
+            for _ in range(POWER_RESETS):
+                if stat.task_state != lc.STATE_ESTOP:
+                    break
+                self._cmd.state(lc.STATE_ESTOP_RESET)
+                self._cmd.wait_complete(MODE_TIMEOUT_S)
+                self._wait_state(stat, lambda st: st != lc.STATE_ESTOP)
+            if stat.task_state == lc.STATE_ESTOP:
+                self._post(MessageKind.ERROR, ESTOP_STUCK)
+            else:
+                if stat.task_state != lc.STATE_ON:
+                    self._cmd.state(lc.STATE_ON)
+                    self._cmd.wait_complete(MODE_TIMEOUT_S)
+                    self._wait_state(stat, lambda st: st == lc.STATE_ON)
+                if stat.task_state == lc.STATE_ON:
+                    result = Result.DONE
+                else:
+                    self._post(MessageKind.ERROR, NOT_ON)
+        except Exception as exc:
+            log.error("power on failed: %s", exc)
+        with self._lock:
+            self._results[request_id] = result
+
+    def _wait_state(self, stat, done) -> None:
+        deadline = time.monotonic() + POWER_WAIT_S
+        while time.monotonic() < deadline:
+            stat.poll()
+            if done(stat.task_state):
+                return
+            time.sleep(POLL_S)
+
+    def _run_spindle(self, request_id: int, direction: SpindleDir, rpm: int) -> None:
+        lc = self._lc
+        stat = lc.stat()
+        result = Result.FAILED
+        try:
+            stat.poll()
+            if (
+                stat.task_state != lc.STATE_ON
+                or stat.interp_state != lc.INTERP_IDLE
+                or stat.task_paused
+                or (direction != SpindleDir.OFF and stat.tool_in_spindle == PROBE_TOOL)
+            ):
+                result = Result.REJECTED
+            else:
+                self._set_mode(stat, lc.MODE_MANUAL)
+                if direction == SpindleDir.OFF:
+                    self._cmd.spindle(lc.SPINDLE_OFF, 0.0, 0)
+                else:
+                    forward = (
+                        lc.SPINDLE_FORWARD if direction == SpindleDir.CW else lc.SPINDLE_REVERSE
+                    )
+                    self._cmd.spindle(forward, float(clamp_rpm(rpm, self._spindle)), 0)
+                self._cmd.wait_complete(MODE_TIMEOUT_S)
+                result = Result.DONE
+        except Exception as exc:
+            log.error("spindle %s failed: %s", direction.name, exc)
+        with self._lock:
+            self._results[request_id] = result
+
     def messages(self) -> List[Message]:
-        out: List[Message] = []
+        with self._lock:
+            out, self._own_messages = self._own_messages, []
         while self._messages is not None:
             try:
                 data = self._messages.recv(MESSAGE_BYTES)
@@ -258,15 +390,20 @@ class LinuxCNCMachine(Machine):
             line_text=self._lines[line - 1] if 0 < line <= len(self._lines) else "",
             work_offset=work_offset_name(s.g5x_index),
             probe=self._probe,
+            rotation_deg=s.rotation_xy,
             prompt=tool_prompt(s) if state == State.HOLD else "",
+            spindle_dir=spindle_dir(spindle.get("direction", 0)),
+            spindle=self._spindle,
             limits=limit_bits(s),
             homed=all_homed(s),
         )
 
     def _state(self, s) -> State:
         lc = self._lc
+        if s.task_state == lc.STATE_ESTOP:
+            return State.ESTOP
         if s.task_state != lc.STATE_ON:
-            return State.ALARM
+            return State.OFF
         if any_homing(s):
             return State.HOMING
         if getattr(s, "probing", False):
@@ -329,6 +466,53 @@ def tool_prompt(s) -> str:
     if tool <= 0 or tool == s.tool_in_spindle:
         return ""
     return f"Load tool {tool}"
+
+
+def spindle_dir(direction: int) -> SpindleDir:
+    if direction > 0:
+        return SpindleDir.CW
+    if direction < 0:
+        return SpindleDir.CCW
+    return SpindleDir.OFF
+
+
+def clamp_rpm(rpm: int, settings: SpindleSettings) -> int:
+    hi = settings.max_rpm or rpm
+    return max(settings.min_rpm, min(hi, int(rpm)))
+
+
+def read_spindle_settings(ini) -> SpindleSettings:
+    def get(names, default: float) -> float:
+        for section, key in names:
+            value = ini.find(section, key)
+            if value is None:
+                continue
+            try:
+                return float(value)
+            except ValueError:
+                log.warning("[%s]%s is not a number: %r", section, key, value)
+        return default
+
+    max_rpm = get((("DISPLAY", "MAX_SPINDLE_0_SPEED"), ("SPINDLE_0", "MAX_FORWARD_VELOCITY")), 0)
+    min_rpm = get((("DISPLAY", "MIN_SPINDLE_0_SPEED"), ("SPINDLE_0", "MIN_FORWARD_VELOCITY")), 0)
+    default_rpm = get(
+        (("DISPLAY", "DEFAULT_SPINDLE_0_SPEED"), ("DISPLAY", "DEFAULT_SPINDLE_SPEED")), min_rpm
+    )
+    min_override = get(
+        (("DISPLAY", "MIN_SPINDLE_0_OVERRIDE"), ("DISPLAY", "MIN_SPINDLE_OVERRIDE")), 1
+    )
+    max_override = get(
+        (("DISPLAY", "MAX_SPINDLE_0_OVERRIDE"), ("DISPLAY", "MAX_SPINDLE_OVERRIDE")), 1
+    )
+    settings = SpindleSettings(
+        min_rpm=int(min_rpm),
+        max_rpm=int(max_rpm),
+        default_rpm=int(default_rpm),
+        min_override=int(round(min_override * 100)),
+        max_override=int(round(max_override * 100)),
+    )
+    log.info("spindle settings: %s", settings)
+    return settings
 
 
 def work_position(s) -> List[float]:
@@ -395,4 +579,5 @@ def read_probe_settings(ini) -> ProbeSettings:
         depth_mm=get("DEPTH", 0.0),
         step_out_mm=get("TOLERANCE", 0.0),
         max_seek_mm=get("MAX_SEEK", 0.0),
+        cal_touches=int(get("CAL_TOUCHES", 0)),
     )

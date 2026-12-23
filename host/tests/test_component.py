@@ -11,6 +11,7 @@ from znc_pendant_host.protocol import (
     MessageKind,
     Page,
     Result,
+    SpindleDir,
     State,
     wrap_s32,
 )
@@ -131,6 +132,7 @@ def test_link_loss_disables_jog_and_rebaselines(rig):
 
 
 def test_action_runs_once_and_is_acked(rig):
+    run(rig, 0.1)
     pendant, machine = rig[2], rig[3]
     pendant.state.deadman = True
     rid = pendant.press(Action.ZERO_AXIS, 0)
@@ -143,6 +145,7 @@ def test_action_runs_once_and_is_acked(rig):
 
 
 def test_action_survives_lost_frames(rig):
+    run(rig, 0.1)
     pendant, machine, pendant_end = rig[2], rig[3], rig[5]
     pendant.state.deadman = True
     pendant.press(Action.SAFE_Z)
@@ -163,6 +166,7 @@ def test_action_rejected_without_deadman(rig):
 
 
 def test_newer_press_replaces_unacked(rig):
+    run(rig, 0.1)
     pendant, machine, host_end = rig[2], rig[3], rig[4]
     pendant.state.deadman = True
     host_end.drop = True
@@ -204,15 +208,15 @@ def test_probe_commands_follow_the_user_routines(target, mode, text):
     from znc_pendant_host.machine import ProbeSettings
 
     probe = ProbeSettings(along_mm=2.5, depth_mm=5, step_out_mm=7.25, max_seek_mm=10)
-    assert probe_command(target, mode, probe) == text
+    assert probe_command(probe_arg(target, mode), probe) == text
 
 
 def test_face_probe_refused_without_step_out():
     from znc_pendant_host.commands import probe_command
     from znc_pendant_host.machine import ProbeSettings
 
-    assert probe_command(3, 1, ProbeSettings(along_mm=5)) is None
-    assert probe_command(4, 1, ProbeSettings()) == "o<probe_z> call [0] [0]"
+    assert probe_command(probe_arg(3, 1), ProbeSettings(along_mm=5)) is None
+    assert probe_command(probe_arg(4, 1), ProbeSettings()) == "o<probe_z> call [0] [0]"
 
 
 def test_probe_override_refused():
@@ -226,7 +230,7 @@ def test_probe_override_refused():
 def test_bad_probe_arg_rejected(rig):
     pendant, machine = rig[2], rig[3]
     pendant.state.deadman = True
-    pendant.press(Action.PROBE, probe_arg(12, 0))
+    pendant.press(Action.PROBE, probe_arg(40, 0))
     run(rig, 0.2)
     assert machine.mdi_log == []
     assert pendant.host.action_result == Result.REJECTED
@@ -535,3 +539,260 @@ def test_ini_references_become_values():
     assert fill_ini("[PROBE]TOUCHES touches, [PROBE]RELEASE, [PROBE]NOPE", find) == (
         "1 touches, 3 mm, [PROBE]NOPE"
     )
+
+
+def spindle_page(pendant, rig_):
+    pages = {}
+    for _ in range(10):
+        run(rig_, 0.02)
+        pages[pendant.host.page] = pendant.host.page_data
+    return struct.unpack_from("<5H", pages[Page.SPINDLE])
+
+
+def test_power_on_from_estop_then_commands_work():
+    clock = Clock()
+    host_end, pendant_end = link()
+    machine = SimMachine(clock=clock, homed=True, powered=False)
+    rig_ = (clock, Component(host_end, machine, clock=clock), PendantEmulator(pendant_end))
+    pendant = rig_[2]
+    pendant.state.deadman = True
+    run(rig_, 0.1)
+    assert pendant.host.state == State.ESTOP
+    rid = pendant.press(Action.ZERO_ALL)
+    run(rig_, 0.1)
+    assert (pendant.host.action_ack, pendant.host.action_result) == (rid, Result.REJECTED)
+    rid = pendant.press(Action.POWER_ON)
+    run(rig_, 0.1)
+    assert (pendant.host.action_ack, pendant.host.action_result) == (rid, Result.DONE)
+    assert pendant.host.state == State.OFF
+    run(rig_, 0.6)
+    assert pendant.host.state == State.IDLE
+    pendant.press(Action.POWER_OFF)
+    run(rig_, 0.1)
+    assert pendant.host.state == State.ESTOP
+
+
+def test_power_on_needs_the_deadman(rig):
+    machine, pendant = rig[3], rig[2]
+    machine._powered = False
+    rid = pendant.press(Action.POWER_ON)
+    run(rig, 0.1)
+    assert (pendant.host.action_ack, pendant.host.action_result) == (rid, Result.REJECTED)
+    assert pendant.host.state == State.ESTOP
+
+
+def test_spindle_starts_at_the_pendant_speed_and_stops(rig):
+    run(rig, 0.1)
+    pendant = rig[2]
+    pendant.state.deadman = True
+    pendant.state.spindle_rpm = 12400
+    rid = pendant.press(Action.SPINDLE, SpindleDir.CW)
+    run(rig, 0.1)
+    assert (pendant.host.action_ack, pendant.host.action_result) == (rid, Result.DONE)
+    assert (pendant.host.spindle_dir, pendant.host.spindle_rpm) == (SpindleDir.CW, 12400)
+    pendant.press(Action.SPINDLE, SpindleDir.OFF)
+    run(rig, 0.1)
+    assert pendant.host.spindle_dir == SpindleDir.OFF
+
+
+def test_spindle_speed_is_clamped_to_the_ini_range(rig):
+    run(rig, 0.1)
+    pendant = rig[2]
+    pendant.state.deadman = True
+    pendant.state.spindle_rpm = 40000
+    pendant.press(Action.SPINDLE, SpindleDir.CCW)
+    run(rig, 0.1)
+    assert (pendant.host.spindle_dir, pendant.host.spindle_rpm) == (SpindleDir.CCW, 24000)
+
+
+def test_spindle_refused_with_the_probe_loaded(rig):
+    machine, pendant = rig[3], rig[2]
+    machine._tool = 99
+    pendant.state.deadman = True
+    rid = pendant.press(Action.SPINDLE, SpindleDir.CW)
+    run(rig, 0.1)
+    assert (pendant.host.action_ack, pendant.host.action_result) == (rid, Result.REJECTED)
+    assert pendant.host.spindle_dir == SpindleDir.OFF
+
+
+def test_bad_spindle_direction_rejected(rig):
+    pendant = rig[2]
+    pendant.state.deadman = True
+    rid = pendant.press(Action.SPINDLE, 7)
+    run(rig, 0.1)
+    assert (pendant.host.action_ack, pendant.host.action_result) == (rid, Result.REJECTED)
+
+
+def test_live_spindle_speed_follows_the_wheel_only_with_the_deadman(rig):
+    run(rig, 0.1)
+    pendant = rig[2]
+    pendant.state.deadman = True
+    pendant.state.spindle_rpm = 10000
+    pendant.press(Action.SPINDLE, SpindleDir.CW)
+    run(rig, 0.1)
+    pendant.state.spindle_edit = True
+    pendant.state.spindle_rpm = 10600
+    run(rig, 0.2)
+    assert pendant.host.spindle_rpm == 10600
+    pendant.state.deadman = False
+    pendant.state.spindle_rpm = 15000
+    run(rig, 0.2)
+    assert pendant.host.spindle_rpm == 10600
+    pendant.state.deadman = True
+    run(rig, 0.2)
+    assert pendant.host.spindle_rpm == 10600
+
+
+def test_spindle_edit_while_stopped_changes_nothing(rig):
+    pendant = rig[2]
+    pendant.state.deadman = True
+    pendant.state.spindle_edit = True
+    pendant.state.spindle_rpm = 6000
+    run(rig, 0.1)
+    pendant.state.spindle_rpm = 9000
+    run(rig, 0.2)
+    assert pendant.host.spindle_dir == SpindleDir.OFF
+    assert pendant.host.spindle_rpm == 6000
+
+
+def test_override_follows_the_wheel_during_a_program(rig):
+    machine, pendant = rig[3], rig[2]
+    machine._program = True
+    pendant.state.deadman = True
+    pendant.state.spindle_edit = True
+    run(rig, 0.1)
+    pendant.state.spindle_override = 130
+    run(rig, 0.2)
+    assert pendant.host.spindle_override == 130
+    pendant.state.spindle_override = 500
+    run(rig, 0.2)
+    assert pendant.host.spindle_override == 200
+
+
+def test_spindle_page_sends_the_ini_range(rig):
+    assert spindle_page(rig[2], rig) == (6000, 24000, 6000, 50, 200)
+
+
+def test_read_spindle_settings_from_ini():
+    from znc_pendant_host.linuxcnc_backend import read_spindle_settings
+
+    values = {
+        ("DISPLAY", "MIN_SPINDLE_0_SPEED"): "6000",
+        ("DISPLAY", "MAX_SPINDLE_0_SPEED"): "24000",
+        ("DISPLAY", "DEFAULT_SPINDLE_0_SPEED"): "8000",
+        ("DISPLAY", "MIN_SPINDLE_0_OVERRIDE"): "0.5",
+        ("DISPLAY", "MAX_SPINDLE_0_OVERRIDE"): "2.0",
+    }
+
+    class Ini:
+        def find(self, section, name):
+            return values.get((section, name))
+
+    s = read_spindle_settings(Ini())
+    assert (s.min_rpm, s.max_rpm, s.default_rpm, s.min_override, s.max_override) == (
+        6000, 24000, 8000, 50, 200,
+    )
+
+
+@pytest.mark.parametrize(
+    "target,mode,params,text",
+    [
+        (6, 1, [3000, 4500, 0, 0], "o<probe_corner> call [0] [3] [4.5] [0]"),
+        (15, 1, [0, 0, 0, 0], "o<probe_corner_in> call [0] [2.5] [0] [0]"),
+        (11, 0, [6000, 2000, 0, 0], "o<probe_corner_in> call [2] [6] [2] [1]"),
+        (12, 1, [0, 0, 0, 0], "o<probe_x> call [7.25] [0] [0]"),
+        (14, 0, [4000, 0, 0, 0], "o<probe_x> call [-4] [0] [1]"),
+        (10, 1, [0, 3000, 0, 0], "o<probe_y> call [-7.25] [3] [0]"),
+        (16, 0, [0, 0, 0, 0], "o<probe_y> call [7.25] [0] [1]"),
+        (13, 1, [0, 0, 0, 0], "o<probe_z> call [0] [0]"),
+        (18, 1, [40000, 0, 0, 0], "o<probe_boss> call [40] [0] [0] [0]"),
+        (18, 0, [40000, 25000, 6000, 0], "o<probe_boss> call [40] [25] [6] [1]"),
+        (19, 1, [0, 0, 0, 0], "o<probe_hole> call [0] [0] [0] [0]"),
+        (19, 0, [25500, 0, 0, 0], "o<probe_hole> call [25.5] [0] [0] [1]"),
+        (20, 1, [50000, 0, 0, 0], "o<probe_web> call [0] [50] [0] [0]"),
+        (21, 0, [30000, 4000, 0, 0], "o<probe_web> call [1] [30] [4] [1]"),
+        (22, 1, [0, 0, 0, 0], "o<probe_slot> call [0] [0] [0] [0]"),
+        (23, 1, [12000, 0, 0, 0], "o<probe_slot> call [1] [12] [0] [0]"),
+        (24, 1, [0, 0, 50000, 3], "o<probe_angle> call [0] [0] [0] [50] [3] [0]"),
+        (27, 0, [6000, 4000, -80000, 0], "o<probe_angle> call [3] [6] [4] [-80] [0] [1]"),
+        (28, 1, [12000, 0, 0, 0], "o<probe_calibrate> call [12] [0] [0]"),
+        (28, 0, [11987, 3000, 5, 0], "o<probe_calibrate> call [11.987] [3] [5]"),
+        (29, 1, [12000, 8, 0, 3], "o<probe_runout> call [12] [8] [0] [3]"),
+    ],
+)
+def test_every_probe_routine_renders(target, mode, params, text):
+    from znc_pendant_host.commands import probe_command
+    from znc_pendant_host.machine import ProbeSettings
+
+    probe = ProbeSettings(along_mm=2.5, depth_mm=5, step_out_mm=7.25, max_seek_mm=10)
+    assert probe_command(probe_arg(target, mode), probe, params) == text
+
+
+@pytest.mark.parametrize(
+    "target,params",
+    [
+        (18, [0, 0, 0, 0]),
+        (20, [0, 0, 0, 0]),
+        (21, [0, 0, 0, 0]),
+        (24, [0, 0, 0, 3]),
+        (24, [0, 0, 50000, 1]),
+        (25, [0, 0, 50000, 21]),
+        (28, [0, 0, 0, 0]),
+        (29, [12000, 40, 0, 0]),
+        (6, [-1000, 0, 0, 0]),
+        (19, [0, -5, 0, 0]),
+    ],
+)
+def test_probe_routines_refuse_missing_or_bad_values(target, params):
+    from znc_pendant_host.commands import probe_command
+    from znc_pendant_host.machine import ProbeSettings
+
+    probe = ProbeSettings(along_mm=2.5, depth_mm=5, step_out_mm=7.25, max_seek_mm=10)
+    assert probe_command(probe_arg(target, 1), probe, params) is None
+
+
+def test_probe_params_reach_the_routine(rig):
+    run(rig, 0.1)
+    pendant, machine = rig[2], rig[3]
+    machine._tool = 99
+    pendant.state.deadman = True
+    rid = pendant.press(Action.PROBE, probe_arg(20, 1), [50000, 3000, 0, 0])
+    run(rig, 0.2)
+    assert machine.mdi_log == ["o<probe_web> call [0] [50] [3] [0]"]
+    run(rig, 2.0)
+    assert (pendant.host.action_ack, pendant.host.action_result) == (rid, Result.DONE)
+
+
+def probe_page(pendant, rig_):
+    pages = {}
+    for _ in range(10):
+        run(rig_, 0.02)
+        pages[pendant.host.page] = pendant.host.page_data
+    return struct.unpack_from("<4HBi", pages[Page.PROBE])
+
+
+def test_angle_rotate_sets_rotation_and_clear_removes_it(rig):
+    pendant, machine = rig[2], rig[3]
+    pendant.state.deadman = True
+    assert probe_page(pendant, rig)[4:] == (3, 0)
+    pendant.press(Action.PROBE, probe_arg(24, 1), [0, 0, 50000, 3])
+    run(rig, 2.0)
+    assert probe_page(pendant, rig)[5] == 1250
+    pendant.press(Action.PROBE, probe_arg(24, 0), [0, 0, 50000, 3])
+    run(rig, 2.0)
+    assert probe_page(pendant, rig)[5] == 1250
+    rid = pendant.press(Action.CLEAR_ROTATION)
+    run(rig, 1.0)
+    assert machine.mdi_log[-1] == "G10 L2 P0 R0"
+    assert (pendant.host.action_ack, pendant.host.action_result) == (rid, Result.DONE)
+    assert probe_page(pendant, rig)[5] == 0
+
+
+def test_read_cal_touches_from_ini():
+    from znc_pendant_host.linuxcnc_backend import read_probe_settings
+
+    class Ini:
+        def find(self, section, name):
+            return {"CAL_TOUCHES": "3", "TOLERANCE": "5"}.get(name)
+
+    assert read_probe_settings(Ini()).cal_touches == 3

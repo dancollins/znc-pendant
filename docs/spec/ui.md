@@ -3,42 +3,64 @@
 LVGL 9, portrait 240x320. Agreed points are in [decisions.md](../decisions.md);
 the rest here is implementation choice.
 
-![Jog](../screenshots/02-jog-live.png) ![Probe](../screenshots/06-probe-corner.png)
+![Jog](../screenshots/02-jog-live.png) ![Probing](../screenshots/05-probe-grid.png)
+![Outside](../screenshots/06-probe-outside.png) ![Web](../screenshots/11-probe-web.png)
+![Setup](../screenshots/16-probe-setup.png) ![Spindle](../screenshots/21-spindle-running.png)
 
 ## Layout
 
 - Top bar (32 px): battery on the left (hidden when there is no battery
   reading), machine state centred, work offset and tool badges on the right.
-- Page body (228x190 at 6, 38).
-- Strip (28 px) above the tabs: the loaded file name on the Jog page, a mini
-  DRO on every other page.
-- Tab bar (50 px): Jog, Probe, Zero, Setup.
+  Tapping the bar opens the machine sheet.
+- Page body (228x190 at 6, 38); Jog's body runs down to the tabs (222 px).
+- Strip (28 px) above the tabs: a mini DRO on every page but Jog, the probing
+  grid and Probe setup, which run down to the tabs.
+- Tab bar (50 px): Jog, Probe and a grid. The grid opens a page of tiles for
+  the other pages (Spindle and Settings for now); while one of those is open
+  the third tab shows its name. The Probe tab opens the probing grid; on one of
+  its pages the tab reads `< Name` and goes back to the grid. From another tab
+  it reopens the last probing page.
 
-A panel covers the page body on Jog, Probe and Zero (not Setup) while the
-machine needs attention, with an amber title, a line of detail and one large
-button that needs the dead-man like any command:
+### Takeover
 
-- **PAUSED** while LinuxCNC is paused (an `M0`, such as the M6 tool change):
-  the host's prompt (`Load tool N` in a tool change), else the current line
-  text, else `Resume when ready`, and a green Resume button.
-- **NOT HOMED** while online and not every joint is homed: `Turn the machine on
-  first` in ALARM, otherwise `Hold the button to home`, and a blue Home all
-  button.
-- **HOMING** while homing: no button.
+Until the machine is on and homed, a panel covers the page body and the strip,
+whatever page is selected, and a two-step checklist replaces the tabs:
+`1 Power on`, `2 Home all`, the current step outlined, a done step green. The
+panel has an amber title, a line of detail and
+one large button that needs the dead-man like any command:
+
+- **E-STOP** (red) or **MACHINE OFF** (amber), `Hold the button to power on`,
+  and a green Power on button.
+- **NOT HOMED**, `Hold the button to home`, and a blue Home all button.
+- **HOMING**, no button.
+
+**PAUSED** while LinuxCNC is paused (an `M0`, such as the M6 tool change)
+covers only the page body and leaves the tabs: the host's prompt (`Load tool
+N` in a tool change), else the current line text, else `Resume when ready`,
+and a green Resume button.
 
 While the panel covers the Jog page the wheel does not jog and shows no
 `HOLD BUTTON`.
 
+### Machine sheet
+
+Tapping the top bar drops a sheet over the page body and strip: rows for
+power, homed and link, a Power on (green) or Power off (dark red) button, and
+Home all. Both need the dead-man. Tapping the bar again closes it.
+
+### Top bar
+
 Released, the top bar is dark with the state text coloured by state. Held,
 the bar fills with the state's colour: blue for IDLE, green for JOG and RUN,
-amber for MDI, PROBE, HOMING and HOLD, red for ALARM. The tool badge shows the tool in
+amber for MDI, PROBE, HOMING, HOLD and OFF, red for E-STOP. The tool badge shows the tool in
 the spindle (`T99` after Load probe), amber on dark amber, and is hidden for
 tool 0. The work offset badge (for example `G54`) sits to its left, light on
 grey, and is hidden while a message shows so the message has room.
 
 Messages replace the state in the top bar for 1.5 s, at the same bar height;
 text too wide for 20 px drops to 16 px. `HOLD BUTTON`, `BUSY`,
-`PICK A TARGET` and `LOAD PROBE` are amber; `REJECTED` and `FAILED` are red. `HOLD BUTTON`
+`PICK A TARGET`, `LOAD PROBE`, `PROBE LOADED` and `PROGRAM RUNNING` are amber;
+`REJECTED` and `FAILED` are red. `HOLD BUTTON`
 shows when a command is pressed or the wheel turned without the dead-man, and
 clears as soon as the dead-man is pressed. `X+ LIMIT` (and so on for each axis and
 direction, amber) shows when a jog reaches a soft limit, and again, at most once
@@ -56,32 +78,80 @@ decimals.
 
 ## Pages
 
-**Jog.** Three DRO rows (X, Y, Z) with a coloured axis stripe, and a column of
-three step chips (0.01, 0.1, 1 mm). Tapping a row selects the axis; tapping a
-chip selects the step. The selected row has white text and is outlined blue on
-dark blue; the dead-man does not change it.
+**Jog.** Three DRO rows (X, Y, Z) with a coloured axis stripe, and a column
+beside them: step chips 1 and 0.1 mm, then Safe Z (`G53 G0 Z0`). Tapping a row
+selects the axis; tapping a chip selects the step. The selected row has white
+text and is outlined blue on dark blue; the dead-man does not change it. Below,
+a full-width Go X0 Y0.
 
-**Probe.** A 3D view of the stock with nine targets on its top face: four
-corners, four edge midpoints and the centre (top face). A tap selects the
-nearest target; tapping it again clears it. The selected target shows the
-probe's moves, enlarged and not to scale: blue dashes from the start point
-outside the stock and down to depth, then a solid amber line ending in an amber
-dot where the probe touches. Corners touch both faces. A key above the view
-gives the distances from the host: the XY move (along for corners, step-out
-for edges) and the depth, or the maximum search travel (`< 10 mm`) for the top
-face. Below: Load probe (`M6 T99`), Measure and Zero. Measure and Zero are
-greyed until a target is selected. With nothing picked they show
-`PICK A TARGET`; unless T99 is in the spindle they show `LOAD PROBE` and send
-nothing, because the routines' own check stops with an error the host
-cannot see.
+**Probing grid.** Twelve tiles, 3 x 4: Outside, Inside, Top, Boss, Hole,
+Angle, Web, Slot, Zero, Calibrate, Runout, Setup. Each opens a full page; none
+has a toggle. Zero and Setup are outlined lighter.
 
-**Zero.** Zero X, Zero Y, Zero Z, Zero all, Go X0 Y0, Safe Z, all alike: every
-command needs the dead-man.
+**Operation pages.** One page per operation. A key across the top gives the
+values the routine will use; the drawing fills the rest of the body; below it
+Load probe (`M6 T99`) and the action buttons. Measure only reports; Zero sets
+the work offset. Nothing is sent unless T99 is in the spindle (`LOAD PROBE`),
+because the routines' own check stops with an error the host cannot see.
 
-**Setup.** Read-only rows: link, units, firmware. The dead-man is not
-repeated here; the top bar shows it. Firmware is the
-short git hash the build came from, with `+` when it had uncommitted changes;
-the build regenerates it every time.
+- Outside and Inside: a 3D view of the stock, or of a pocket in it, with nine
+  targets: four corners, four wall midpoints and the top or floor. A tap
+  anywhere picks the nearest target; tapping it again clears it. The selected
+  target shows the probe's moves, enlarged and not to scale: blue dashes from
+  the start point and down to depth, then a solid amber line ending in an
+  amber dot where the probe touches. The key gives the XY move (along for
+  corners, step out for walls) and the depth. With nothing picked the buttons
+  are grey and show `PICK A TARGET`. Each page keeps its own pick.
+- Top: the same view with only the centre, and the maximum search travel
+  (`< 10 mm`).
+- Boss and Hole: a plan view, four touches and the centre. The key gives the
+  depth and the size (`Dia 25`, `40 x 25` or `Size any`). Boss needs a size
+  (`SET SIZE`).
+- Web and Slot: a plan view and big Centre X and Centre Y buttons that choose
+  the axis. The width is Size X, or Size Y along Y when it is set. Web needs a
+  width.
+- Angle: a plan of the stock; a tap picks the nearest face (`PICK A FACE`).
+  The points and an arrow show the direction the spacing steps, set by its
+  sign. The key gives depth, spacing, points and the current rotation
+  (`R 1.250`). Measure and Rotate; Rotate sets the offset's XY rotation.
+  Spacing 0 shows `SET SPACING`.
+- Calibrate and Runout: the pin with four touches, and a single Run. Both need
+  a pin diameter (`SET PIN`). Runout stops at each angle; Resume continues.
+
+**Zero** (from the probing grid). Names the active work offset (`G54 at the
+current position`) above Zero X, Zero Y, Zero Z and Zero all. Below, the XY
+rotation in degrees, amber when it is not 0, and Clear (`G10 L2 P0 R0`).
+
+**Probe setup** (from the probing grid). Every probing value on two screens of
+five rows, with < and > buttons between them: Depth, Along, Step out, Size X,
+Size Y; then Angle spacing, Angle points, Pin dia, Runout angles, Cal touches.
+Sizes are shared by Boss, Hole, Web and Slot. Tapping a row edits it with the
+wheel, outlined blue; tapping it again, the page, or leaving ends the edit. The
+wheel needs no dead-man here, because nothing reaches the machine until a
+probe page sends a request with the dead-man held. Distances step 0.1 mm per
+detent, the pin 0.001 mm, counts 1. Turning faster speeds it up: 5 detents in
+150 ms steps x10, 12 x100, 24 x1000 for the pin and sizes. A value at 0 uses
+the default: Depth, Along, Step out and Cal touches show the INI value with
+`INI`; Size X shows `Any`, Size Y `= X`, spacing and pin `--`. Editing an INI
+value starts from it, and coming back to it stores 0 again. The values live in
+RAM and reset at boot.
+
+**Spindle** (from the grid). The speed in large digits, a hint below it, and
+the range under the box (`6,000`, `100 per click`, `24,000` from the host's
+limits). Tapping the box edits it with the wheel: 100 RPM per detent,
+so 10,000 RPM per turn, between the limits; tapping anywhere else on the page
+ends the edit. While the spindle is stopped the edit only sets the speed the
+next CW or CCW starts at, and the wheel needs no dead-man. While it turns, each
+change applies at once, and only counts with the dead-man held. While a
+program runs the box edits the spindle override instead, 1% per detent, within
+the host's override limits. Below: CCW, Off and CW, the running direction
+outlined green. During a program they show `PROGRAM RUNNING`, and CW and CCW
+show `PROBE LOADED` with T99 in the spindle; neither sends anything.
+
+**Settings** (from the grid). Read-only rows: link, units, firmware. The dead-man is
+not repeated here; the top bar shows it. Firmware is the short git hash the
+build came from, with `+` when it had uncommitted changes; the build
+regenerates it every time.
 
 ## Colours
 
@@ -91,9 +161,9 @@ the build regenerates it every time.
 | S2 / S4 | `#191a1d` / `#26282c` | surfaces / outlines |
 | TX / TX2 / TX3 | `#ececee` / `#a3a6ad` / `#8d9098` | text |
 | ACC / ACC_FILL / ACC_BG | `#5b93ff` / `#2b66e0` / `#1e2f54` | selection |
-| OK | `#3ecf8e` | jog and run, link, battery |
+| OK / OK_BG | `#3ecf8e` / `#173d2c` | jog and run, link, battery, power on, spindle direction |
 | WARN / WARN_BG | `#f2b441` / `#493c25` | tool badge, warnings, probe touch |
-| ALARM | `#ff6166` | alarm, rejected or failed command, low battery |
+| ALARM / ALARM_BG | `#ff6166` / `#4a1d20` | E-stop, rejected or failed command, power off, low battery |
 | X / Y / Z | `#ff6b6b` / `#4cd28a` / `#6aa8ff` | axis stripes, mini DRO, probe key |
 
 ## Fonts

@@ -5,8 +5,8 @@ import re
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
-from .machine import Machine, Message, ProbeSettings, Status, fill_ini
-from .protocol import MessageKind, Result, State
+from .machine import Machine, Message, ProbeSettings, SpindleSettings, Status, fill_ini
+from .protocol import MessageKind, Result, SpindleDir, State
 
 log = logging.getLogger("znc_pendant.sim")
 
@@ -21,11 +21,25 @@ JOG_SHOW_S = 0.3
 HOME_S = 1.5
 PROBE_S = 1.5
 MDI_S = 0.3
-SIM_PROBE = ProbeSettings(along_mm=5.0, depth_mm=5.0, step_out_mm=5.0, max_seek_mm=10.0)
+POWER_S = 0.5
+PROBE_TOOL = 99
+SIM_SPINDLE = SpindleSettings(
+    min_rpm=6000, max_rpm=24000, default_rpm=6000, min_override=50, max_override=200
+)
+PROGRAM_RPM = 12000
+SIM_PROBE = ProbeSettings(
+    along_mm=5.0, depth_mm=5.0, step_out_mm=5.0, max_seek_mm=10.0, cal_touches=3
+)
+SIM_ANGLE_DEG = 1.25
+ROTATION = re.compile(r"^G10\s+L2\s+P0\s+R\s*([-+0-9.]+)$", re.IGNORECASE)
 EDGE_MM = 1.0
 SURFACE_MM = 2.0
 CORNER_SIGNS = ((-1, -1), (-1, 1), (1, 1), (1, -1))
-PROBE_CALL = re.compile(r"o<probe_(corner|x|y|z)>\s+call((?:\s*\[[^\]]*\])*)", re.IGNORECASE)
+PROBE_NAMES = "corner_in|corner|x|y|z|boss|hole|web|slot|angle|calibrate|runout"
+PROBE_CALL = re.compile(
+    r"o<probe_(" + PROBE_NAMES + r")>\s+call((?:\s*\[[^\]]*\])*)",
+    re.IGNORECASE,
+)
 TOOL_CHANGE = re.compile(r"\bM0*6\s*T(\d+)|\bT(\d+)\s*M0*6\b", re.IGNORECASE)
 PROBE_ERROR = "probe: no contact within [PROBE]MAX_SEEK"
 
@@ -34,6 +48,10 @@ def sim_ini(section: str, key: str) -> Optional[str]:
     if (section, key) == ("PROBE", "MAX_SEEK"):
         return f"{SIM_PROBE.max_seek_mm:g}"
     return None
+
+
+def clamp(value: int, lo: int, hi: int) -> int:
+    return max(lo, min(hi, int(value)))
 
 
 def stop_distance_mm(axis: int) -> float:
@@ -58,6 +76,7 @@ class SimMachine(Machine):
         program: bool = False,
         homed: bool = False,
         probe_error: bool = False,
+        powered: bool = True,
     ) -> None:
         self._clock = clock
         self._last = clock()
@@ -75,6 +94,11 @@ class SimMachine(Machine):
         self._tool = 1
         self._next_tool: Optional[int] = None
         self._probe_error = probe_error
+        self._powered = powered
+        self._spindle_dir = SpindleDir.OFF
+        self._spindle_rpm = SIM_SPINDLE.default_rpm
+        self._override = 100
+        self._rotation_deg = 0.0
         self._messages: List[Tuple[float, Message]] = []
         self._run_start = clock()
         self.mdi_log = []
@@ -103,7 +127,46 @@ class SimMachine(Machine):
     def heartbeat(self) -> None:
         self.heartbeats += 1
 
+    def power(self, request_id: int, on: bool) -> None:
+        log.info("power %s %d", "on" if on else "off", request_id)
+        self._powered = on
+        if on:
+            self._busy_state = State.OFF
+            self._busy_until = self._clock() + POWER_S
+        else:
+            self._spindle_dir = SpindleDir.OFF
+            if self._paused_id is not None:
+                self._results[self._paused_id] = Result.FAILED
+            self._paused_id = None
+            self._busy_until = 0.0
+        self._results[request_id] = Result.DONE
+
+    def spindle(self, request_id: int, direction: SpindleDir, rpm: int) -> None:
+        if not self._powered or self._program or self._paused_id is not None:
+            self._results[request_id] = Result.REJECTED
+            return
+        if direction != SpindleDir.OFF and self._tool == PROBE_TOOL:
+            log.info("spindle %d: the probe is loaded", request_id)
+            self._results[request_id] = Result.REJECTED
+            return
+        self._spindle_dir = direction
+        if direction != SpindleDir.OFF:
+            self._spindle_rpm = clamp(rpm, SIM_SPINDLE.min_rpm, SIM_SPINDLE.max_rpm)
+        log.info("spindle %d: %s at %d rpm", request_id, direction.name, self._spindle_rpm)
+        self._results[request_id] = Result.DONE
+
+    def spindle_speed(self, rpm: int) -> None:
+        if self._powered and not self._program and self._spindle_dir != SpindleDir.OFF:
+            self._spindle_rpm = clamp(rpm, SIM_SPINDLE.min_rpm, SIM_SPINDLE.max_rpm)
+
+    def spindle_override(self, percent: int) -> None:
+        if self._powered:
+            self._override = clamp(percent, SIM_SPINDLE.min_override, SIM_SPINDLE.max_override)
+
     def home_all(self, request_id: int) -> None:
+        if not self._powered:
+            self._results[request_id] = Result.REJECTED
+            return
         log.info("home all %d", request_id)
         self._busy_state = State.HOMING
         self._busy_until = self._clock() + HOME_S
@@ -132,7 +195,7 @@ class SimMachine(Machine):
 
     def mdi(self, request_id: int, text: str) -> None:
         log.info("mdi %d: %s", request_id, text)
-        if not self._homed:
+        if not self._powered or not self._homed:
             log.info("mdi %d: not homed", request_id)
             self._results[request_id] = Result.REJECTED
             return
@@ -147,6 +210,13 @@ class SimMachine(Machine):
             self._busy_state = State.PROBE
             self._busy_until = self._clock() + PROBE_S
             self._results[request_id] = self._run_probe(probe.group(1).lower(), probe.group(2))
+            return
+        rotation = ROTATION.match(text.strip())
+        if rotation:
+            self._rotation_deg = float(rotation.group(1))
+            self._busy_state = State.MDI
+            self._busy_until = self._clock() + MDI_S
+            self._results[request_id] = Result.DONE
             return
         words = text.upper().split()
         self._busy_state = State.MDI
@@ -178,6 +248,10 @@ class SimMachine(Machine):
         if self._probe_error:
             self._post(MessageKind.ERROR, fill_ini(PROBE_ERROR, sim_ini))
             return Result.DONE
+        other = self._probe_other(routine, values)
+        if other is not None:
+            self._post(MessageKind.INFO, other)
+            return Result.DONE
         report = bool(values[-1]) if values else True
         edges = self._probe_edges(routine, values)
         if edges is None:
@@ -186,7 +260,15 @@ class SimMachine(Machine):
         work = {axis: mm - self._offset_mm[axis] for axis, mm in edges}
         found = " ".join(f"{'XYZ'[axis]}{v:.3f}" for axis, v in work.items())
         if report:
-            what = {"corner": "corner", "z": "surface"}.get(routine, "face")
+            what = {
+                "corner": "corner",
+                "corner_in": "corner",
+                "z": "surface",
+                "boss": "centre",
+                "hole": "centre",
+                "web": "centre",
+                "slot": "centre",
+            }.get(routine, "face")
             self._post(MessageKind.INFO, f"probe_{routine}: {what} at {found}")
             return Result.DONE
         for axis, mm in edges:
@@ -195,8 +277,28 @@ class SimMachine(Machine):
         self._post(MessageKind.INFO, f"probe_{routine}: {names} set, was {found}")
         return Result.DONE
 
+    def _probe_other(self, routine: str, values: List[float]) -> Optional[str]:
+        if routine == "angle":
+            if values and values[-1]:
+                return f"probe_angle: face at {SIM_ANGLE_DEG:.3f} deg, straight to 0.002"
+            self._rotation_deg = SIM_ANGLE_DEG
+            return f"probe_angle: rotation set to {SIM_ANGLE_DEG:.3f}"
+        if routine == "calibrate":
+            return "probe_calibrate: stylus X 1.987, Y 1.991"
+        if routine == "runout":
+            return "probe_runout: runout 0.004"
+        return None
+
     def _probe_edges(self, routine: str, values: List[float]) -> Optional[List[Tuple[int, float]]]:
         m = self._machine_mm
+        if routine in ("boss", "hole"):
+            return [(0, m[0]), (1, m[1])]
+        if routine in ("web", "slot") and values and int(values[0]) in (0, 1):
+            axis = int(values[0])
+            return [(axis, m[axis])]
+        if routine == "corner_in" and values and int(values[0]) in range(len(CORNER_SIGNS)):
+            sx, sy = CORNER_SIGNS[int(values[0])]
+            return [(0, m[0] + sx * EDGE_MM), (1, m[1] + sy * EDGE_MM)]
         if routine == "z":
             return [(2, m[2] - SURFACE_MM)]
         if routine in ("x", "y") and values and values[0] != 0:
@@ -218,7 +320,9 @@ class SimMachine(Machine):
         if moving:
             self._last_move = now
         moving = now - self._last_move < JOG_SHOW_S
-        if self._paused_id is not None:
+        if not self._powered:
+            state = State.ESTOP
+        elif self._paused_id is not None:
             state = State.HOLD
         elif now < self._busy_until:
             state = self._busy_state
@@ -235,7 +339,11 @@ class SimMachine(Machine):
             pos_mm=[m - o for m, o in zip(self._machine_mm, self._offset_mm)],
             line=line,
             lines=PROGRAM_LINES if self._program else 0,
-            spindle_rpm=12000 if self._program else 0,
+            spindle_rpm=PROGRAM_RPM if self._program else self._spindle_rpm,
+            spindle_override=self._override,
+            spindle_dir=SpindleDir.CW if self._program else self._spindle_dir,
+            spindle=SIM_SPINDLE,
+            rotation_deg=self._rotation_deg,
             feed=800 if self._program else 0,
             tool=self._tool,
             prompt=f"Load tool {self._next_tool}" if self._next_tool is not None else "",

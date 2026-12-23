@@ -20,6 +20,7 @@ from .protocol import (
     Page,
     PendantFrame,
     Result,
+    SpindleDir,
     StreamDecoder,
     frame,
     jog_delta,
@@ -33,6 +34,7 @@ LOOP_S = 0.005
 EPSILON_S = 1e-6
 MESSAGE_TTL_S = 60.0
 ERROR_HOLD_S = 2.0
+SPINDLE_EDIT_PERIOD_S = 0.1
 
 
 class Component:
@@ -61,6 +63,10 @@ class Component:
         self._message: Optional[Message] = None
         self._message_id = 0
         self._message_at = 0.0
+        self._spindle_seen: Optional[tuple] = None
+        self._spindle_rpm: Optional[int] = None
+        self._spindle_override: Optional[int] = None
+        self._spindle_next = 0.0
         self.frames_in = 0
         self.frames_out = 0
         self.frames_skipped = 0
@@ -91,7 +97,9 @@ class Component:
 
         self._update_jog(newest)
         if newest is not None:
+            self._update_spindle_edit(newest)
             self._update_action(newest)
+        self._apply_spindle_edit(now)
         if self._handled_id != 0 and self._handled_result == Result.PENDING:
             self._handled_result = self._machine.result(self._handled_id)
         self._machine.heartbeat()
@@ -153,13 +161,42 @@ class Component:
         self._machine.set_link(True, p.deadman)
         self._machine.set_jog(self._counts, scale, min(p.axis, 2), enabled)
 
+    def _update_spindle_edit(self, p: PendantFrame) -> None:
+        values = (p.spindle_rpm, p.spindle_override)
+        seen, self._spindle_seen = self._spindle_seen, values
+        if not (self.link_ok and p.deadman and p.spindle_edit):
+            self._spindle_rpm = None
+            self._spindle_override = None
+            return
+        if seen is None:
+            return
+        if values[0] != seen[0]:
+            self._spindle_rpm = values[0]
+        if values[1] != seen[1]:
+            self._spindle_override = values[1]
+
+    def _apply_spindle_edit(self, now: float) -> None:
+        if now < self._spindle_next:
+            return
+        if self._spindle_rpm is None and self._spindle_override is None:
+            return
+        self._spindle_next = now + SPINDLE_EDIT_PERIOD_S
+        if self._spindle_rpm is not None:
+            log.info("spindle speed %d rpm", self._spindle_rpm)
+            self._machine.spindle_speed(self._spindle_rpm)
+            self._spindle_rpm = None
+        if self._spindle_override is not None:
+            log.info("spindle override %d%%", self._spindle_override)
+            self._machine.spindle_override(self._spindle_override)
+            self._spindle_override = None
+
     def _update_action(self, p: PendantFrame) -> None:
         if p.action_id == 0 or p.action == Action.NONE:
             return
         if p.action_id == self._handled_id:
             return
         self._handled_id = p.action_id
-        text = render(self._commands, p.action, p.arg, self._probe)
+        text = render(self._commands, p.action, p.arg, self._probe, p.params)
         if not p.deadman:
             log.info("request %d rejected: dead-man released", p.action_id)
             self._handled_result = Result.REJECTED
@@ -173,6 +210,14 @@ class Component:
         elif p.action == Action.RESUME:
             log.info("request %d: resume", p.action_id)
             self._machine.resume(p.action_id)
+            self._handled_result = self._machine.result(p.action_id)
+        elif p.action in (Action.POWER_ON, Action.POWER_OFF):
+            log.info("request %d: %s", p.action_id, text)
+            self._machine.power(p.action_id, p.action == Action.POWER_ON)
+            self._handled_result = self._machine.result(p.action_id)
+        elif p.action == Action.SPINDLE:
+            log.info("request %d: %s at %d rpm", p.action_id, text, p.spindle_rpm)
+            self._machine.spindle(p.action_id, SpindleDir(p.arg), p.spindle_rpm)
             self._handled_result = self._machine.result(p.action_id)
         else:
             log.info("request %d: %s", p.action_id, text)
@@ -198,6 +243,7 @@ class Component:
             run_time=status.run_time,
             limits=status.limits,
             homed=status.homed,
+            spindle_dir=status.spindle_dir,
             page=self._page,
             page_data=self._page_bytes(status),
         )
@@ -208,11 +254,10 @@ class Component:
         else:
             self.frames_skipped += 1
 
-
     def _page_bytes(self, status: Status) -> bytes:
-        if self._page < Page.MESSAGE_0:
-            return page_bytes(status, self._page)
-        return message_bytes(self._message_id, self._message, self._page - Page.MESSAGE_0)
+        if Page.MESSAGE_0 <= self._page <= Page.MESSAGE_2:
+            return message_bytes(self._message_id, self._message, self._page - Page.MESSAGE_0)
+        return page_bytes(status, self._page)
 
 
 def message_bytes(message_id: int, message: Optional[Message], part: int) -> bytes:
@@ -239,7 +284,16 @@ def page_bytes(status: Status, page: int) -> bytes:
     if page == Page.PROBE:
         p = status.probe
         values = (p.along_mm, p.depth_mm, p.step_out_mm, p.max_seek_mm)
-        return struct.pack("<4H", *(to_cmm(v) for v in values))
+        return struct.pack(
+            "<4HBi",
+            *(to_cmm(v) for v in values),
+            max(0, min(0xFF, int(p.cal_touches))),
+            int(round(status.rotation_deg * 1000)),
+        )
+    if page == Page.SPINDLE:
+        sp = status.spindle
+        values = (sp.min_rpm, sp.max_rpm, sp.default_rpm, sp.min_override, sp.max_override)
+        return struct.pack("<5H", *(max(0, min(0xFFFF, int(v))) for v in values))
     return page_text(status, page).encode("utf-8", "replace")
 
 

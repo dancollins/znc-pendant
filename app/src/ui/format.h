@@ -11,5 +11,6 @@ void format_um(int32_t um, char* buf, uint32_t len);
 void format_um_short(int32_t um, char* buf, uint32_t len);
 void format_cmm(uint16_t cmm, char* buf, uint32_t len);
 void format_step(uint8_t step, char* buf, uint32_t len);
+void format_mm(int32_t um, char* buf, uint32_t len);
 
 #endif

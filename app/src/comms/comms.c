@@ -52,7 +52,12 @@ static uint8_t request_arg(const struct request_msg* r)
         case ACTION_ZERO_AXIS:
             return (uint8_t)r->axis;
         case ACTION_PROBE:
-            return (uint8_t)((r->target & 0x0F) | ((r->mode & 0x0F) << 4));
+            if (r->mode == PROBE_ZERO) {
+                return (uint8_t)(r->target | WIRE_PROBE_ZERO);
+            }
+            return (uint8_t)r->target;
+        case ACTION_SPINDLE:
+            return (uint8_t)r->dir;
         default:
             return 0;
     }
@@ -73,12 +78,16 @@ static void build_state(struct pendant_state* p)
         .axis = (uint8_t)c.axis,
         .step = c.step,
         .jog_count = c.jog_count,
+        .spindle_edit = c.spindle_edit,
+        .spindle_rpm = c.spindle_rpm,
+        .spindle_override = c.spindle_override,
     };
     if (r.id != 0 && r.action != ACTION_NONE && r.id != comms.machine.ack_id &&
         r.id != comms.dropped_id) {
         p->action_id = r.id;
         p->action = (uint8_t)r.action;
         p->arg = request_arg(&r);
+        memcpy(p->params, r.params, sizeof(p->params));
     }
 }
 
@@ -162,6 +171,12 @@ static void apply_host(const struct host_state* h)
     m->run_time = h->run_time;
     m->limits = h->limits;
     m->homed = (h->flags & WIRE_MACHINE_HOMED) != 0;
+    m->spindle_dir = SPINDLE_OFF;
+    if ((h->flags & WIRE_SPINDLE_CW) != 0) {
+        m->spindle_dir = SPINDLE_CW;
+    } else if ((h->flags & WIRE_SPINDLE_CCW) != 0) {
+        m->spindle_dir = SPINDLE_CCW;
+    }
     if (h->page == WIRE_PAGE_FILE) {
         copy_page(m->file, h->page_data);
     } else if (h->page == WIRE_PAGE_LINE_TEXT) {
@@ -174,10 +189,21 @@ static void apply_host(const struct host_state* h)
             .depth_cmm = sys_get_le16(&h->page_data[2]),
             .step_out_cmm = sys_get_le16(&h->page_data[4]),
             .max_seek_cmm = sys_get_le16(&h->page_data[6]),
+            .cal_touches = h->page_data[8],
+            .rotation_mdeg = (int32_t)sys_get_le32(&h->page_data[9]),
         };
     } else if (h->page == WIRE_PAGE_PROMPT) {
         copy_page(m->prompt, h->page_data);
-    } else if (h->page >= WIRE_PAGE_MESSAGE_0 && h->page < WIRE_PAGE_COUNT) {
+    } else if (h->page == WIRE_PAGE_SPINDLE) {
+        m->spindle = (struct spindle_settings){
+            .min_rpm = sys_get_le16(&h->page_data[0]),
+            .max_rpm = sys_get_le16(&h->page_data[2]),
+            .default_rpm = sys_get_le16(&h->page_data[4]),
+            .min_override = sys_get_le16(&h->page_data[6]),
+            .max_override = sys_get_le16(&h->page_data[8]),
+        };
+    } else if (
+        h->page >= WIRE_PAGE_MESSAGE_0 && h->page <= WIRE_PAGE_MESSAGE_2) {
         apply_message_part(h);
     }
 }

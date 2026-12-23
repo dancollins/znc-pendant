@@ -42,37 +42,71 @@ UART0 only in a debug build.
 
 ## Pendant to host
 
-Every 10 ms, from the comms thread. Little-endian, 13 bytes.
+Every 10 ms, from the comms thread. Little-endian, 33 bytes.
 
 | Field | Type | Meaning |
 |-------|------|---------|
 | type | u8 | Frame type |
 | seq | u8 | Rolling frame counter |
-| flags | u8 | Dead-man held; Jog page shown |
+| flags | u8 | Bit 0 dead-man held; bit 1 Jog page shown; bit 2 spindle speed being edited |
 | axis | u8 | Selected axis |
 | step | u8 | Selected step index |
 | jog_count | s32 | Running total of MPG detents, wrapping |
 | action_id | u16 | Id of the latest one-off request; 0 for none |
-| action | u8 | Request type (zero axis, zero all, go X0 Y0, safe Z, load probe, probe, home all, resume) |
-| arg | u8 | Request argument (axis, or probe target and mode) |
+| action | u8 | Request type (zero axis, zero all, go X0 Y0, safe Z, load probe, probe, home all, resume, power on, power off, spindle, clear rotation) |
+| arg | u8 | Request argument (axis, probe target and mode, or spindle direction) |
+| spindle_rpm | u16 | Speed on the Spindle page, RPM |
+| spindle_override | u16 | Spindle override on the Spindle page, percent |
+| params | 4 x s32 | Probe parameters for the latest request, below |
 
 The UART is interrupt driven. The pendant holds one frame slot: if the previous
 frame has not yet been moved into the 128-byte hardware FIFO, the new frame is
 skipped. Received bytes go into a 512-byte ring buffer; each comms pass decodes
 everything available and uses the newest valid host frame.
 
-Field values: `axis` 0-2 is X, Y, Z. `step` 0-2 is 0.01, 0.1, 1 mm. `action`:
-1 zero axis (`arg` = axis), 2 zero all, 3 go X0 Y0, 4 safe Z, 5 load probe,
-6 probe (`arg` = target | mode << 4; target 0-8 row-major from back-left,
-mode 0 measure, 1 zero), 7 home all, 8 resume. Machine `state`: 0 offline,
-1 idle, 2 jog, 3 run, 4 hold, 5 probe, 6 alarm, 7 MDI, 8 homing. `action_result`: 0 pending, 1 done,
-2 rejected, 3 failed.
+Field values: `axis` 0-2 is X, Y, Z. `step` 0-2 is 0.01, 0.1, 1 mm (the pendant
+offers 0.1 and 1). `action`: 1 zero axis (`arg` = axis), 2 zero all, 3 go X0 Y0,
+4 safe Z, 5 load probe, 6 probe (`arg` = target, plus 0x80 for Zero, Rotate
+or Run; without it the routine only measures), 7 home all, 8 resume,
+9 power on, 10 power off, 11 spindle (`arg` 0 off, 1 CW, 2 CCW, at
+`spindle_rpm`), 12 clear rotation. Machine `state`: 0 offline, 1 idle, 2 jog, 3 run, 4 hold,
+5 probe, 6 alarm (unused), 7 MDI, 8 homing, 9 E-stop, 10 off (out of E-stop,
+machine off). `action_result`: 0 pending, 1 done, 2 rejected, 3 failed.
+
+Probe targets: 0-8 outside the stock and 9-17 inside a pocket, each row-major
+from back-left (back-left, back, back-right, left, top or floor, right,
+front-left, front, front-right); 18 boss, 19 hole, 20 web along X, 21 web
+along Y, 22 slot along X, 23 slot along Y; 24-27 angle on the front, left,
+back or right face; 28 calibrate; 29 runout. A target of 30 or more is
+rejected.
+
+`params` carry the Probe setup values with the request. Lengths are in µm;
+0 means the INI or routine default.
+
+| Targets | p0 | p1 | p2 | p3 |
+|---------|----|----|----|----|
+| Corners | along | depth | | |
+| Faces | step out | depth | | |
+| Top, floor | | | | |
+| Boss, hole | size X | size Y | depth | |
+| Web, slot | width | depth | | |
+| Angle | step out | depth | spacing (signed) | points |
+| Calibrate | pin diameter | depth | touches | |
+| Runout | pin diameter | angles | depth | touches |
 
 ### One-off requests
 
 Everything except the action fields is plain state (dead-man, page, axis, step,
-`jog_count`) and is never acknowledged. Only one-off requests are: zero axis,
-zero all, go X0 Y0, safe Z, load probe, probe, home all and resume.
+`jog_count`, the spindle fields) and is never acknowledged. Only one-off
+requests are: zero axis, zero all, go X0 Y0, safe Z, load probe, probe, home
+all, resume, power on, power off, spindle and clear rotation. `params` belong
+to the request: they repeat with it and are read only with it.
+
+The spindle fields are state too. While the spindle edit flag and the dead-man
+are both set, the host applies a change in `spindle_rpm` as the new speed of a
+running spindle, and a change in `spindle_override` as the spindle override,
+at most every 100 ms. A value already there when the flags are set changes
+nothing; only a change while they are held does.
 
 A button press sets a new `action_id` with its `action` and `arg`. The pendant
 repeats them in every frame until the host acknowledges that id; a newer press
@@ -89,7 +123,7 @@ Every 20 ms. Little-endian, 75 bytes.
 |-------|------|---------|
 | type | u8 | Frame type |
 | seq | u8 | Rolling frame counter |
-| state | u8 | Machine state (idle, jog, running, paused, MDI, probing, homing, alarm, offline) |
+| state | u8 | Machine state (idle, jog, running, paused, MDI, probing, homing, E-stop, off, offline) |
 | pos | 3 x s32 | X, Y, Z position in µm |
 | action_ack | u16 | Last `action_id` acted on |
 | action_result | u8 | Result of that request |
@@ -102,7 +136,7 @@ Every 20 ms. Little-endian, 75 bytes.
 | tool | u16 | Tool number |
 | run_time | u32 | Elapsed program time, s |
 | limits | u8 | Axis at a soft limit: bit 2n at min, bit 2n+1 at max, for X, Y, Z |
-| machine | u8 | Bit 0: every joint is homed |
+| machine | u8 | Bit 0 every joint is homed; bit 1 spindle turning CW; bit 2 spindle turning CCW |
 | page | u8 | Index of the slow page below |
 | page_data | 32 x u8 | Slow page contents |
 
@@ -116,9 +150,10 @@ so the frame size stays fixed. A full refresh takes a few frames.
 | 0 | Program file name (text) |
 | 1 | Current line text |
 | 2 | Active work offset, for example `G54` |
-| 3 | Probe distances: four u16 in hundredths of a mm (along, depth, step-out, max seek) |
+| 3 | Probe settings: four u16 in hundredths of a mm (along, depth, step-out, max seek), u8 calibration touches, s32 XY rotation in thousandths of a degree |
 | 4 | Pause prompt (text), for example `Load tool 1`; empty unless paused |
 | 5, 6, 7 | Message: id (u8), kind (u8: 0 info, 1 error), then 30 bytes of text each, 90 in all |
+| 8 | Spindle limits: five u16 (min RPM, max RPM, default RPM, min override %, max override %) |
 
 A message is shown once the pendant has all three parts with the same id, and
 stays until it is tapped away. Id 0 means no message. The host gives each new
@@ -158,8 +193,9 @@ paused with a different tool in the spindle.
 At start-up the host reads the probe distances from the INI named by
 `INI_FILE_NAME` (set by LinuxCNC), and exits if it cannot open it: `[PROBE]DEPTH`,
 `[PROBE]MAX_SEEK`, `[PROBE]TOLERANCE` (how far the face routines step out),
-and optionally `[PROBE]ALONG` (default 5 mm, the `probe_corner` default). A missing value is sent as 0,
-which the pendant shows as `-- mm`.
+`[PROBE]CAL_TOUCHES`, and optionally `[PROBE]ALONG` (default 5 mm, the
+`probe_corner` default). A missing value is sent as 0, which the pendant shows
+as `-- mm`. The rotation is `rotation_xy` from the status, read every loop.
 
 ## LinuxCNC side
 
@@ -246,19 +282,57 @@ result that arrives later still reaches it.
 | Probe | The PrintNC routine for the target, below |
 | Home all | `home(-1)`, not MDI |
 | Resume | `auto(AUTO_RESUME)`, not MDI |
+| Power on | `state()` sequence below, not MDI |
+| Power off | `state(STATE_OFF)`, not MDI |
+| Spindle | `spindle()` in manual mode, not MDI |
+| Clear rotation | `G10 L2 P0 R0` |
+
+Power on runs on the worker: while LinuxCNC is in E-stop it sends
+`state(STATE_ESTOP_RESET)` and waits up to 1.5 s for it to leave E-stop,
+up to three times, because the PrintNC's E-stop latch only resets once the
+Remora link is up, which the first reset starts. Then it sends
+`state(STATE_ON)`. If the machine stays in E-stop or does not come on, the
+request fails and the pendant shows an error message saying which. Power off
+switches the machine off and leaves E-stop alone; the pendant has no E-stop
+button.
+
+Spindle is rejected unless the machine is on, the interpreter idle and not
+paused; CW and CCW are also rejected with tool 99 (the probe) in the spindle.
+The speed is clamped to `[DISPLAY]MIN_SPINDLE_0_SPEED` and
+`MAX_SPINDLE_0_SPEED`. A live speed change is only applied in manual mode with
+the interpreter idle and the spindle turning; a live override change is applied
+whenever the machine is on, clamped to `[DISPLAY]MIN_SPINDLE_0_OVERRIDE` and
+`MAX_SPINDLE_0_OVERRIDE`. These limits and `DEFAULT_SPINDLE_0_SPEED` go to the
+pendant as slow page 8.
 
 Probe calls the PrintNC config's routines, with `report` 1 for Measure (the
-routine only reports the position) and 0 for Zero (it sets that axis's zero in
-the active work offset). `along` is `[PROBE]ALONG` (default 5) and `step_out`
-is `[PROBE]TOLERANCE`, the values the Probe page shows; depth 0 means
-`[PROBE]DEPTH`. A face is refused while `TOLERANCE` is missing.
+routine only reports) and 0 for Zero (it sets that axis's zero in the active
+work offset, or for an angle the offset's rotation). A parameter of 0 falls
+back: `along` to `[PROBE]ALONG` (default 5), `step_out` to
+`[PROBE]TOLERANCE`, and the rest to the routine's own default from the INI.
+A face is refused while it has no step out. The host refuses a negative
+length, a boss or web with no size, an angle with no spacing, points outside
+2-20, a calibration with no pin, and runout angles outside 2-36; the pendant
+checks the same before it sends. An inside wall negates the step out, because
+the routines take its sign as the side the material is on.
 
 | Target | MDI |
 |--------|-----|
-| Front-left, back-left, back-right, front-right corner | `o<probe_corner> call [0/1/2/3] [along] [0] [report]` |
-| Left, right face | `o<probe_x> call [-step_out / step_out] [0] [report]` |
-| Back, front face | `o<probe_y> call [step_out / -step_out] [0] [report]` |
-| Top | `o<probe_z> call [0] [report]` |
+| Outside corner (FL, BL, BR, FR) | `o<probe_corner> call [0/1/2/3] [along] [depth] [report]` |
+| Inside corner | `o<probe_corner_in> call [0/1/2/3] [along] [depth] [report]` |
+| Left, right face | `o<probe_x> call [-step / step] [depth] [report]` (sign flipped inside) |
+| Back, front face | `o<probe_y> call [step / -step] [depth] [report]` (sign flipped inside) |
+| Top, floor | `o<probe_z> call [0] [report]` |
+| Boss, hole | `o<probe_boss> call [sx] [sy] [depth] [report]`, `o<probe_hole>` the same |
+| Web, slot | `o<probe_web> call [0 X / 1 Y] [width] [depth] [report]`, `o<probe_slot>` the same |
+| Angle | `o<probe_angle> call [face] [step] [depth] [spacing] [points] [report]` |
+| Calibrate | `o<probe_calibrate> call [pin] [depth] [touches]` |
+| Runout | `o<probe_runout> call [pin] [angles] [depth] [touches]` |
+
+Boss and hole size Y 0 means the same as X; a hole with size X 0 is probed
+without a known size. Angle spacing is signed: its sign sets which way along
+the face the points step. Runout pauses with `M0` at each angle, and the
+pendant's Resume continues it.
 
 ### Status
 

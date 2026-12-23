@@ -5,7 +5,7 @@
 #include "ui/theme.h"
 #include "ui/widgets.h"
 
-enum setup_row
+enum settings_row
 {
     ROW_LINK,
     ROW_UNITS,
@@ -23,7 +23,7 @@ static const char* const titles[ROW_COUNT] = {
 
 static lv_obj_t* values[ROW_COUNT];
 
-lv_obj_t* setup_page_create(lv_obj_t* parent)
+lv_obj_t* settings_page_create(lv_obj_t* parent)
 {
     for (int i = 0; i < ROW_COUNT; i++) {
         lv_obj_t* row =
@@ -44,7 +44,7 @@ lv_obj_t* setup_page_create(lv_obj_t* parent)
     return parent;
 }
 
-void setup_page_update(const struct ui_view* v)
+void settings_page_update(const struct ui_view* v)
 {
     const bool link = v->machine.link;
 

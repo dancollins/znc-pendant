@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Dict, Optional, Sequence
 
 from .machine import ProbeSettings
-from .protocol import Action
+from .protocol import PARAM_COUNT, PROBE_ZERO_FLAG, Action, SpindleDir
 
 AXES = "XYZ"
 
@@ -13,40 +13,121 @@ DEFAULT_COMMANDS: Dict[Action, str] = {
     Action.GOTO_XY0: "G0 X0 Y0",
     Action.SAFE_Z: "G53 G0 Z0",
     Action.LOAD_PROBE: "M6 T99",
+    Action.CLEAR_ROTATION: "G10 L2 P0 R0",
 }
 
-BUILT_IN = {Action.HOME_ALL: "home all", Action.RESUME: "resume"}
+BUILT_IN = {
+    Action.HOME_ALL: "home all",
+    Action.RESUME: "resume",
+    Action.POWER_ON: "power on",
+    Action.POWER_OFF: "power off",
+}
+SPINDLE_NAMES = {
+    SpindleDir.OFF: "spindle off",
+    SpindleDir.CW: "spindle CW",
+    SpindleDir.CCW: "spindle CCW",
+}
 
 PROBE_MEASURE = 0
 PROBE_ZERO = 1
 
+GRID = 9
+CENTRE = 4
+INSIDE = 9
+BOSS, HOLE, WEB_X, WEB_Y, SLOT_X, SLOT_Y = range(18, 24)
+ANGLE_FRONT, ANGLE_LEFT, ANGLE_BACK, ANGLE_RIGHT = range(24, 28)
+CALIBRATE = 28
+RUNOUT = 29
+TARGET_COUNT = 30
+
 PROBE_CORNERS = {6: 0, 0: 1, 2: 2, 8: 3}
 PROBE_FACES = {3: ("x", -1), 5: ("x", 1), 1: ("y", 1), 7: ("y", -1)}
-PROBE_TOP = 4
+PROBE_TOP = CENTRE
+ANGLE_POINTS = range(2, 21)
+RUNOUT_ANGLES = range(2, 37)
 
 
 def probe_arg(target: int, mode: int) -> int:
-    return (target & 0x0F) | ((mode & 0x0F) << 4)
+    return (target & 0x7F) | (PROBE_ZERO_FLAG if mode == PROBE_ZERO else 0)
 
 
 def mm(value: float) -> str:
     return f"{value:.3f}".rstrip("0").rstrip(".")
 
 
-def probe_command(target: int, mode: int, probe: ProbeSettings) -> Optional[str]:
-    if mode not in (PROBE_MEASURE, PROBE_ZERO):
+def um(value: int) -> str:
+    return mm(value / 1000.0)
+
+
+def call(name: str, *args) -> str:
+    return f"o<{name}> call " + " ".join(f"[{a}]" for a in args)
+
+
+def grid_command(target: int, report: int, p, probe: ProbeSettings) -> Optional[str]:
+    inside = target >= INSIDE
+    cell = target % GRID
+    if p[0] < 0 or p[1] < 0:
         return None
-    report = 1 if mode == PROBE_MEASURE else 0
-    if target in PROBE_CORNERS:
-        corner = PROBE_CORNERS[target]
-        return f"o<probe_corner> call [{corner}] [{mm(probe.along_mm)}] [0] [{report}]"
-    if target in PROBE_FACES:
-        if probe.step_out_mm <= 0:
+    if cell in PROBE_CORNERS:
+        along = um(p[0]) if p[0] else mm(probe.along_mm)
+        name = "probe_corner_in" if inside else "probe_corner"
+        return call(name, PROBE_CORNERS[cell], along, um(p[1]), report)
+    if cell in PROBE_FACES:
+        step = p[0] / 1000.0 if p[0] else probe.step_out_mm
+        if step <= 0:
             return None
-        axis, sign = PROBE_FACES[target]
-        return f"o<probe_{axis}> call [{mm(sign * probe.step_out_mm)}] [0] [{report}]"
-    if target == PROBE_TOP:
-        return f"o<probe_z> call [0] [{report}]"
+        axis, sign = PROBE_FACES[cell]
+        if inside:
+            sign = -sign
+        return call(f"probe_{axis}", mm(sign * step), um(p[1]), report)
+    return call("probe_z", 0, report)
+
+
+def feature_command(target: int, report: int, p) -> Optional[str]:
+    if target in (BOSS, HOLE):
+        if min(p[0], p[1], p[2]) < 0 or (target == BOSS and p[0] == 0):
+            return None
+        name = "probe_boss" if target == BOSS else "probe_hole"
+        return call(name, um(p[0]), um(p[1]), um(p[2]), report)
+    if min(p[0], p[1]) < 0:
+        return None
+    if target in (WEB_X, WEB_Y):
+        if p[0] == 0:
+            return None
+        return call("probe_web", target - WEB_X, um(p[0]), um(p[1]), report)
+    return call("probe_slot", target - SLOT_X, um(p[0]), um(p[1]), report)
+
+
+def angle_command(target: int, report: int, p) -> Optional[str]:
+    if p[0] < 0 or p[1] < 0 or p[2] == 0 or (p[3] and p[3] not in ANGLE_POINTS):
+        return None
+    return call("probe_angle", target - ANGLE_FRONT, um(p[0]), um(p[1]), um(p[2]), p[3], report)
+
+
+def calibration_command(target: int, p) -> Optional[str]:
+    if p[0] <= 0 or min(p[1], p[2], p[3]) < 0:
+        return None
+    if target == CALIBRATE:
+        return call("probe_calibrate", um(p[0]), um(p[1]), p[2])
+    if p[1] and p[1] not in RUNOUT_ANGLES:
+        return None
+    return call("probe_runout", um(p[0]), p[1], um(p[2]), p[3])
+
+
+def probe_command(
+    arg: int, probe: ProbeSettings, params: Optional[Sequence[int]] = None
+) -> Optional[str]:
+    target = arg & ~PROBE_ZERO_FLAG
+    report = 0 if arg & PROBE_ZERO_FLAG else 1
+    p = list(params or [0] * PARAM_COUNT)
+    if target < INSIDE + GRID:
+        return grid_command(target, report, p, probe)
+    if target <= SLOT_Y:
+        return feature_command(target, report, p)
+    if target <= ANGLE_RIGHT:
+        return angle_command(target, report, p)
+    if target < TARGET_COUNT:
+        return calibration_command(target, p)
     return None
 
 
@@ -55,11 +136,14 @@ def render(
     action: Action,
     arg: int,
     probe: Optional[ProbeSettings] = None,
+    params: Optional[Sequence[int]] = None,
 ) -> Optional[str]:
     if action in BUILT_IN:
         return BUILT_IN[action]
     if action == Action.PROBE:
-        return probe_command(arg & 0x0F, arg >> 4, probe or ProbeSettings())
+        return probe_command(arg, probe or ProbeSettings(), params)
+    if action == Action.SPINDLE:
+        return SPINDLE_NAMES.get(arg)
     template = commands.get(action)
     if template is None:
         return None

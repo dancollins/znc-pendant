@@ -9,6 +9,7 @@ from znc_pendant_host.protocol import (
     HostFrame,
     PendantFrame,
     Result,
+    SpindleDir,
     State,
     StreamDecoder,
     cobs_decode,
@@ -42,7 +43,7 @@ def test_cobs_random_round_trip():
 
 
 def test_frame_sizes():
-    assert PENDANT_FMT.size == 13
+    assert PENDANT_FMT.size == 33
     assert HOST_FMT.size == 75
 
 
@@ -50,6 +51,8 @@ def test_pendant_round_trip():
     f = PendantFrame(
         seq=7, deadman=True, jog_page=True, axis=2, step=1,
         jog_count=-123456, action_id=513, action=Action.PROBE, arg=0x16,
+        spindle_edit=True, spindle_rpm=18200, spindle_override=135,
+        params=[50000, -80000, 3, 2_000_000_000],
     )
     (out,) = StreamDecoder().feed(frame(f.pack()))
     assert out == f
@@ -61,6 +64,7 @@ def test_host_round_trip():
         action_ack=9, action_result=Result.DONE, line=42, lines=1200,
         feed_override=120, spindle_override=95, spindle_rpm=18000, feed=800,
         tool=99, run_time=3600, page=1, page_data=b"G1 X10".ljust(32, b"\x00"),
+        homed=True, spindle_dir=SpindleDir.CCW,
     )
     (out,) = StreamDecoder().feed(frame(f.pack()))
     assert out == f

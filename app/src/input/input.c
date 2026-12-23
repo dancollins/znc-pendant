@@ -8,21 +8,17 @@
 
 static atomic_t deadman;
 static atomic_t wheel;
-static atomic_t blocked;
+static atomic_t wheel_held;
 
 bool input_deadman_held(void)
 {
     return atomic_get(&deadman) != 0;
 }
 
-int32_t input_take_wheel(void)
+int32_t input_take_wheel(int32_t* held)
 {
+    *held = (int32_t)atomic_set(&wheel_held, 0);
     return (int32_t)atomic_set(&wheel, 0);
-}
-
-bool input_take_blocked(void)
-{
-    return atomic_set(&blocked, 0) != 0;
 }
 
 void input_set_deadman(bool held)
@@ -33,10 +29,9 @@ void input_set_deadman(bool held)
 void input_wheel(int32_t detents)
 {
     if (atomic_get(&deadman) != 0) {
-        atomic_add(&wheel, detents);
-    } else {
-        atomic_set(&blocked, 1);
+        atomic_add(&wheel_held, detents);
     }
+    atomic_add(&wheel, detents);
 }
 
 #if DT_NODE_HAS_STATUS_OKAY(DT_ALIAS(deadman))

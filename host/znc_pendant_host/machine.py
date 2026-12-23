@@ -5,7 +5,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 
-from .protocol import MessageKind, Result, State
+from .protocol import MessageKind, Result, SpindleDir, State
 
 
 @dataclass
@@ -14,6 +14,16 @@ class ProbeSettings:
     depth_mm: float = 0.0
     step_out_mm: float = 0.0
     max_seek_mm: float = 0.0
+    cal_touches: int = 0
+
+
+@dataclass
+class SpindleSettings:
+    min_rpm: int = 0
+    max_rpm: int = 0
+    default_rpm: int = 0
+    min_override: int = 100
+    max_override: int = 100
 
 
 INI_REF = re.compile(r"\[([A-Za-z0-9_]+)\]([A-Za-z0-9_]+)")
@@ -81,6 +91,9 @@ class Status:
     work_offset: str = ""
     prompt: str = ""
     probe: ProbeSettings = field(default_factory=ProbeSettings)
+    rotation_deg: float = 0.0
+    spindle_dir: SpindleDir = SpindleDir.OFF
+    spindle: SpindleSettings = field(default_factory=SpindleSettings)
 
 
 class Machine(ABC):
@@ -106,6 +119,22 @@ class Machine(ABC):
 
     @abstractmethod
     def resume(self, request_id: int) -> None:
+        ...
+
+    @abstractmethod
+    def power(self, request_id: int, on: bool) -> None:
+        ...
+
+    @abstractmethod
+    def spindle(self, request_id: int, direction: SpindleDir, rpm: int) -> None:
+        ...
+
+    @abstractmethod
+    def spindle_speed(self, rpm: int) -> None:
+        ...
+
+    @abstractmethod
+    def spindle_override(self, percent: int) -> None:
         ...
 
     @abstractmethod

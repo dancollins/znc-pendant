@@ -15,19 +15,26 @@ target_sources(app PRIVATE
   src/ui/format.c
   src/ui/panel.c
   src/ui/popup.c
+  src/ui/sheet.c
   src/ui/strip.c
   src/ui/top_bar.c
   src/ui/ui.c
   src/ui/widgets.c
   src/ui/pages/jog.c
-  src/ui/pages/probe.c
-  src/ui/pages/setup.c
+  src/ui/pages/menu.c
+  src/ui/pages/probe_op.c
+  src/ui/pages/probe_grid.c
+  src/ui/pages/probe_setup.c
   src/ui/pages/zero.c
+  src/ui/pages/settings.c
+  src/ui/pages/spindle.c
   src/ui/symbols/axis_stripe.c
   src/ui/symbols/battery.c
   src/ui/symbols/draw.c
+  src/ui/symbols/icons.c
   src/ui/symbols/key_arrow.c
   src/ui/symbols/probe_view.c
+  src/ui/symbols/probe_plan.c
 )
 target_sources_ifdef(CONFIG_APP_LINK_UART app PRIVATE src/comms/link_uart.c)
 target_sources_ifdef(CONFIG_APP_TOUCH_RAW app PRIVATE src/input/touch_raw.c)

@@ -17,10 +17,15 @@ HOST_TYPE = 0x21
 
 FLAG_DEADMAN = 0x01
 FLAG_JOG_PAGE = 0x02
+FLAG_SPINDLE_EDIT = 0x04
 
 MACHINE_HOMED = 0x01
+SPINDLE_CW_FLAG = 0x02
+SPINDLE_CCW_FLAG = 0x04
 
 STEPS_MM = (0.01, 0.1, 1.0)
+PARAM_COUNT = 4
+PROBE_ZERO_FLAG = 0x80
 
 
 class Action(IntEnum):
@@ -33,6 +38,16 @@ class Action(IntEnum):
     PROBE = 6
     HOME_ALL = 7
     RESUME = 8
+    POWER_ON = 9
+    POWER_OFF = 10
+    SPINDLE = 11
+    CLEAR_ROTATION = 12
+
+
+class SpindleDir(IntEnum):
+    OFF = 0
+    CW = 1
+    CCW = 2
 
 
 class Result(IntEnum):
@@ -52,6 +67,8 @@ class State(IntEnum):
     ALARM = 6
     MDI = 7
     HOMING = 8
+    ESTOP = 9
+    OFF = 10
 
 
 class Page(IntEnum):
@@ -63,6 +80,7 @@ class Page(IntEnum):
     MESSAGE_0 = 5
     MESSAGE_1 = 6
     MESSAGE_2 = 7
+    SPINDLE = 8
 
 
 PAGE_COUNT = len(Page)
@@ -76,7 +94,7 @@ class MessageKind(IntEnum):
     INFO = 0
     ERROR = 1
 
-PENDANT_FMT = struct.Struct("<BBBBBiHBB")
+PENDANT_FMT = struct.Struct("<BBBBBiHBBHH4i")
 HOST_FMT = struct.Struct("<BBB3iHBIIHHHHHIBBB32s")
 
 
@@ -142,10 +160,16 @@ class PendantFrame:
     action_id: int = 0
     action: Action = Action.NONE
     arg: int = 0
+    spindle_edit: bool = False
+    spindle_rpm: int = 0
+    spindle_override: int = 100
+    params: List[int] = field(default_factory=lambda: [0] * PARAM_COUNT)
 
     def pack(self) -> bytes:
-        flags = (FLAG_DEADMAN if self.deadman else 0) | (
-            FLAG_JOG_PAGE if self.jog_page else 0
+        flags = (
+            (FLAG_DEADMAN if self.deadman else 0)
+            | (FLAG_JOG_PAGE if self.jog_page else 0)
+            | (FLAG_SPINDLE_EDIT if self.spindle_edit else 0)
         )
         return PENDANT_FMT.pack(
             PENDANT_TYPE,
@@ -157,13 +181,27 @@ class PendantFrame:
             self.action_id & 0xFFFF,
             int(self.action),
             self.arg,
+            clamp_u16(self.spindle_rpm),
+            clamp_u16(self.spindle_override),
+            *(wrap_s32(v) for v in self.params),
         )
 
     @classmethod
     def unpack(cls, payload: bytes) -> "PendantFrame":
-        t, seq, flags, axis, step, count, aid, action, arg = PENDANT_FMT.unpack(
-            payload
-        )
+        (
+            _,
+            seq,
+            flags,
+            axis,
+            step,
+            count,
+            aid,
+            action,
+            arg,
+            rpm,
+            override,
+            *params,
+        ) = PENDANT_FMT.unpack(payload)
         return cls(
             seq=seq,
             deadman=bool(flags & FLAG_DEADMAN),
@@ -174,6 +212,10 @@ class PendantFrame:
             action_id=aid,
             action=Action(action) if action in Action._value2member_map_ else Action.NONE,
             arg=arg,
+            spindle_edit=bool(flags & FLAG_SPINDLE_EDIT),
+            spindle_rpm=rpm,
+            spindle_override=override,
+            params=list(params),
         )
 
 
@@ -194,8 +236,13 @@ class HostFrame:
     run_time: int = 0
     limits: int = 0
     homed: bool = False
+    spindle_dir: SpindleDir = SpindleDir.OFF
     page: int = 0
     page_data: bytes = b""
+
+    def flags(self) -> int:
+        spindle = {SpindleDir.CW: SPINDLE_CW_FLAG, SpindleDir.CCW: SPINDLE_CCW_FLAG}
+        return (MACHINE_HOMED if self.homed else 0) | spindle.get(self.spindle_dir, 0)
 
     def pack(self) -> bytes:
         return HOST_FMT.pack(
@@ -214,7 +261,7 @@ class HostFrame:
             clamp_u16(self.tool),
             self.run_time & 0xFFFFFFFF,
             self.limits & 0xFF,
-            MACHINE_HOMED if self.homed else 0,
+            self.flags(),
             self.page,
             self.page_data[:PAGE_SIZE].ljust(PAGE_SIZE, b"\x00"),
         )
@@ -238,9 +285,18 @@ class HostFrame:
             run_time=v[15],
             limits=v[16],
             homed=bool(v[17] & MACHINE_HOMED),
+            spindle_dir=spindle_dir_from_flags(v[17]),
             page=v[18],
             page_data=v[19],
         )
+
+
+def spindle_dir_from_flags(flags: int) -> SpindleDir:
+    if flags & SPINDLE_CW_FLAG:
+        return SpindleDir.CW
+    if flags & SPINDLE_CCW_FLAG:
+        return SpindleDir.CCW
+    return SpindleDir.OFF
 
 
 def clamp_u16(value: int) -> int:

@@ -6,6 +6,7 @@
 
 #define FLAG_DEADMAN 0x01
 #define FLAG_JOG_PAGE 0x02
+#define FLAG_SPINDLE_EDIT 0x04
 #define CRC_SEED 0xFFFF
 
 static size_t cobs_encode(
@@ -74,13 +75,20 @@ size_t wire_encode_pendant(
 
     b[0] = WIRE_PENDANT_TYPE;
     b[1] = p->seq;
-    b[2] = (p->deadman ? FLAG_DEADMAN : 0) | (p->jog_page ? FLAG_JOG_PAGE : 0);
+    b[2] = p->deadman ? FLAG_DEADMAN : 0;
+    b[2] |= p->jog_page ? FLAG_JOG_PAGE : 0;
+    b[2] |= p->spindle_edit ? FLAG_SPINDLE_EDIT : 0;
     b[3] = p->axis;
     b[4] = p->step;
     sys_put_le32((uint32_t)p->jog_count, &b[5]);
     sys_put_le16(p->action_id, &b[9]);
     b[11] = p->action;
     b[12] = p->arg;
+    sys_put_le16(p->spindle_rpm, &b[13]);
+    sys_put_le16(p->spindle_override, &b[15]);
+    for (int i = 0; i < WIRE_PARAM_COUNT; i++) {
+        sys_put_le32((uint32_t)p->params[i], &b[17 + 4 * i]);
+    }
     return finish(b, WIRE_PENDANT_LEN, out, cap);
 }
 

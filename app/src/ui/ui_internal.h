@@ -20,9 +20,15 @@ struct ui_view
     bool deadman;
     enum axis axis;
     uint8_t step;
+    bool covered;
+    bool spindle_editing;
+    uint16_t spindle_rpm;
+    uint16_t spindle_override;
+    int setup_edit;
 };
 
 void ui_send(const struct request_msg* request);
 void ui_message(const char* text, enum ui_message_kind kind);
+bool ui_program_running(const struct machine_msg* m);
 
 #endif

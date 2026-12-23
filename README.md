@@ -44,7 +44,7 @@ runs the pendant's buttons as MDI. Tested against LinuxCNC 2.9.
 ### 1. Flash the pendant
 
 Flash the firmware from your build machine first (see [Build / flash](#build--flash)).
-The Setup page shows the firmware's git hash.
+Settings (in the grid tab) shows the firmware's git hash.
 
 ### 2. Install the host program
 
@@ -149,9 +149,15 @@ until you switch the machine off and on again.
 
 ### Buttons and MDI
 
-The pendant shows NOT HOMED with a Home all button until the machine is homed,
-and a Resume button while LinuxCNC is paused, for example at your tool change's
-`M0`.
+Until the machine is on and homed the pendant walks you through it: Power on
+(out of E-stop, which it resets twice if the first reset doesn't take, then
+machine on), then Home all. It shows a Resume button while LinuxCNC is paused,
+for example at your tool change's `M0`. Tapping the state at the top opens the
+machine sheet with Power off. The pendant has no E-stop; use the machine's.
+
+The Spindle page (from the grid tab) runs the spindle CW, CCW or off at the
+speed set with the wheel, within your `.ini`'s `[DISPLAY]MIN_SPINDLE_0_SPEED`
+and `MAX_SPINDLE_0_SPEED`. CW and CCW do nothing with T99 (the probe) loaded.
 
 Each other button runs one MDI command when the machine is homed and the
 interpreter is idle:
@@ -163,16 +169,22 @@ interpreter is idle:
 | Go X0 Y0 | `G0 X0 Y0` (a rapid at the current Z) |
 | Safe Z | `G53 G0 Z0` |
 | Load probe | `M6 T99` (runs your M6 remap, so the machine moves) |
-| Probe | The PrintNC's `probe_corner`, `probe_x`, `probe_y` or `probe_z`, by target (see [protocol](docs/spec/protocol.md#requests)) |
+| Probe | The PrintNC's probe routine for the page and target: `probe_corner`, `probe_corner_in`, `probe_x`, `probe_y`, `probe_z`, `probe_boss`, `probe_hole`, `probe_web`, `probe_slot`, `probe_angle`, `probe_calibrate` or `probe_runout` (see [protocol](docs/spec/protocol.md#requests)) |
+| Clear rotation | `G10 L2 P0 R0` |
 
 Override any of them on the `loadusr` line with `--command ACTION=MDI`, for
 example `--command "SAFE_Z=G53 G0 Z-5"`. Action names are `ZERO_AXIS`,
-`ZERO_ALL`, `GOTO_XY0`, `SAFE_Z` and `LOAD_PROBE`; the probe calls are fixed.
+`ZERO_ALL`, `GOTO_XY0`, `SAFE_Z`, `LOAD_PROBE` and `CLEAR_ROTATION`; the probe
+calls are fixed.
 
 Probing needs your config's probe routines on its `SUBROUTINE_PATH`.
 
-Probe depths and distances on the Probe page come from your `.ini`'s
-`[PROBE]` section (`ALONG`, `DEPTH`, `TOLERANCE`, `MAX_SEEK`). The host reads it at start-up and
+The Probe tab opens a grid of probing pages: Outside, Inside, Top, Boss, Hole,
+Angle, Web, Slot, Zero, Calibrate, Runout and Setup. Probe setup holds every
+value the routines take (depth, along, step out, sizes, angle spacing and
+points, pin diameter, runout angles, calibration touches), set with the wheel.
+A value left at 0 uses your `.ini`'s `[PROBE]` section (`ALONG`, `DEPTH`,
+`TOLERANCE`, `MAX_SEEK`, `CAL_TOUCHES`) or the routine's default. The host reads it at start-up and
 exits with an error if it cannot open the INI, which stops LinuxCNC starting.
 
 ## Host development
@@ -184,9 +196,9 @@ znc-pendant/host/bin/znc-pendant --backend sim --port /dev/ttyUSB0 -v
 ```
 
 `--backend sim` runs against a simulated machine without LinuxCNC, to drive the
-UI: everything works, Home all, tool changes pause with `Load tool N` until
+UI: everything works, Power on, Home all, the spindle, tool changes pause with `Load tool N` until
 Resume, and probes complete with a made-up result shown as a message (Zero sets
-the offset). Add `--sim-probe-error` to make every probe end in an error
+the offset). It starts in E-stop. Add `--sim-probe-error` to make every probe end in an error
 instead. To run the
 pendant against a real LinuxCNC simulator in podman:
 

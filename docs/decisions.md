@@ -81,3 +81,4 @@ without discussion.
 | 73 | The screen is resistive: no scrolling, swipes or long presses. Anything longer than a screen pages with buttons, and touch targets stay at least about 44 px. | 2026-12-23 |
 | 74 | The Angle page's Rotate runs `probe_angle` to set the work offset's rotation (G10 L2 R); Measure only reports. The Zero page shows the rotation with a Clear button (G10 L2 P0 R0). | 2026-12-23 |
 | 75 | A rotated work offset shows on every page: the top bar's offset badge reads `G54R` in amber text. The angle itself doesn't matter there; the machine sheet, one tap away on that bar, shows it and clears it, as the Zero page also does. | 2026-12-24 |
+| 76 | The host runs with or without the pendant and reconnects by itself. Unplugging sends nothing to the machine, so a running job carries on. A request, wheel turn or spindle change from before the link comes back is never acted on. | 2026-12-24 |

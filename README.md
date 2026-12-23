@@ -136,8 +136,8 @@ only one, and the `.ini` setting wins).
 
 ### 6. Try it
 
-1. Start LinuxCNC with the pendant plugged in. The host opens the port at start
-   up, so plug it in first; after unplugging it, restart LinuxCNC.
+1. Start LinuxCNC. The pendant can be plugged in before or after, and unplugged
+   and plugged back in at any time; the host reconnects within about a second.
 2. Check the component is there: `halcmd show pin znc-pendant`.
 3. Take the machine out of E-stop, switch it on and home it. The wheel only
    jogs in manual (teleop) mode on a homed machine.

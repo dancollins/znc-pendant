@@ -206,12 +206,28 @@ as `-- mm`. The rotation is `rotation_xy` from the status, read every loop.
 |--------|------|
 | `protocol.py` | Framing and frame layouts. No LinuxCNC imports. |
 | `component.py` | The loop: newest-frame decoding, link timeout, jog counts, request handling, host frames on 20 ms deadlines. |
-| `transport.py` | Serial port that never queues: writes are skipped while more than 64 bytes are waiting. |
+| `transport.py` | Serial port that never queues: writes are skipped while more than 64 bytes are waiting. Reopens the port after an unplug. |
 | `machine.py` | Interface the component drives. |
 | `linuxcnc_backend.py` | HAL pins and the `linuxcnc` status and command API. |
 | `sim_backend.py` | Simulated machine for testing without LinuxCNC, using the PrintNC's INI values: per-axis top speed and acceleration, soft limits, and probe distances. MDI moves beyond the soft limits fail. |
 | `commands.py` | MDI text for each request; override with `--command ACTION=TEXT`. |
 | `emulator.py` | Python pendant used by the tests. |
+
+### Unplugging
+
+The component runs with or without the pendant. A thread in `transport.py`
+opens the port, retrying every 0.5 s while it is missing, and closes one that
+has failed, so a slow open or close never holds up the loop, the heartbeat or
+the watchdog. It logs the loss, one line while it waits, and the reconnection.
+
+Unplugging sends nothing to the machine: jogging stops as for any lost link,
+and a program or a request already running carries on. When the link comes back,
+the first frame only sets the baseline for the jog count and the spindle
+fields, and an unhandled request in it is rejected, because it was made before
+the link came up. Press the button again to run it.
+
+The port should be a `/dev/serial/by-id/` path; the `ttyUSB` number can change
+on a replug.
 
 ### Jogging
 

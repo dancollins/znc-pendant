@@ -796,3 +796,48 @@ def test_read_cal_touches_from_ini():
             return {"CAL_TOUCHES": "3", "TOLERANCE": "5"}.get(name)
 
     assert read_probe_settings(Ini()).cal_touches == 3
+
+
+def unplug(rig, seconds):
+    clock, comp = rig[0], rig[1]
+    rig[4].rx.data.clear()
+    for _ in range(int(round(seconds / 0.005))):
+        comp.step()
+        clock.advance(0.005)
+    rig[5].rx.data.clear()
+
+
+def test_request_left_over_from_an_unplug_is_refused(rig):
+    _, comp, pendant, machine = rig[:4]
+    pendant.state.deadman = True
+    run(rig, 0.2)
+    rid = pendant.press(Action.ZERO_ALL)
+    unplug(rig, 1.0)
+    assert not comp.link_ok
+    run(rig, 0.2)
+    assert comp.link_ok
+    assert machine.mdi_log == []
+    assert pendant.host.action_ack == rid
+    assert pendant.host.action_result == Result.REJECTED
+    pendant.press(Action.ZERO_ALL)
+    run(rig, 0.2)
+    assert machine.mdi_log == ["G10 L20 P0 X0 Y0 Z0"]
+
+
+def test_wheel_and_spindle_changes_while_unplugged_do_nothing(rig, monkeypatch):
+    _, comp, pendant, machine = rig[:4]
+    speeds = []
+    monkeypatch.setattr(machine, "spindle_speed", speeds.append)
+    pendant.state.deadman = True
+    pendant.state.jog_page = True
+    pendant.state.spindle_edit = True
+    pendant.state.spindle_rpm = 10000
+    run(rig, 0.2)
+    counts = comp.counts
+    unplug(rig, 1.0)
+    pendant.state.jog_count += 50
+    pendant.state.spindle_rpm = 20000
+    run(rig, 0.3)
+    assert comp.link_ok
+    assert comp.counts == counts
+    assert speeds == []

@@ -88,6 +88,10 @@ class Component:
             if not self.link_ok:
                 log.info("link up")
                 self._last_count = None
+                self._spindle_seen = None
+                self._spindle_rpm = None
+                self._spindle_override = None
+                self._refuse_stale(newest)
             self._pendant = newest
 
         link_ok = self._last_rx is not None and now - self._last_rx < LINK_TIMEOUT_S
@@ -189,6 +193,13 @@ class Component:
             log.info("spindle override %d%%", self._spindle_override)
             self._machine.spindle_override(self._spindle_override)
             self._spindle_override = None
+
+    def _refuse_stale(self, p: PendantFrame) -> None:
+        if p.action_id in (0, self._handled_id) or p.action == Action.NONE:
+            return
+        log.info("request %d rejected: made before the link came up", p.action_id)
+        self._handled_id = p.action_id
+        self._handled_result = Result.REJECTED
 
     def _update_action(self, p: PendantFrame) -> None:
         if p.action_id == 0 or p.action == Action.NONE:

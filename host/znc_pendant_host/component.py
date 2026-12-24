@@ -214,6 +214,9 @@ class Component:
         elif text is None:
             log.warning("request %d rejected: bad action %r arg %d", p.action_id, p.action, p.arg)
             self._handled_result = Result.REJECTED
+        elif p.action == Action.GOTO_XY0 and not self._at_safe_z():
+            log.info("request %d rejected: Z is below the safe height", p.action_id)
+            self._handled_result = Result.REJECTED
         elif p.action == Action.HOME_ALL:
             log.info("request %d: home all", p.action_id)
             self._machine.home_all(p.action_id)
@@ -235,6 +238,9 @@ class Component:
             self._machine.mdi(p.action_id, text)
             self._handled_result = self._machine.result(p.action_id)
 
+    def _at_safe_z(self) -> bool:
+        return self._machine.z_at_or_above(self._commands[Action.SAFE_Z])
+
     def _send(self) -> None:
         status = self._machine.status()
         self._probe = status.probe
@@ -254,6 +260,7 @@ class Component:
             run_time=status.run_time,
             limits=status.limits,
             homed=status.homed,
+            at_safe_z=status.homed and self._at_safe_z(),
             spindle_dir=status.spindle_dir,
             page=self._page,
             page_data=self._page_bytes(status),

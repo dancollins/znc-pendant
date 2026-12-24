@@ -171,6 +171,7 @@ static void apply_host(const struct host_state* h)
     m->run_time = h->run_time;
     m->limits = h->limits;
     m->homed = (h->flags & WIRE_MACHINE_HOMED) != 0;
+    m->at_safe_z = (h->flags & WIRE_AT_SAFE_Z) != 0;
     m->spindle_dir = SPINDLE_OFF;
     if ((h->flags & WIRE_SPINDLE_CW) != 0) {
         m->spindle_dir = SPINDLE_CW;

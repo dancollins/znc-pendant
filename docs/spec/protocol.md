@@ -136,7 +136,7 @@ Every 20 ms. Little-endian, 75 bytes.
 | tool | u16 | Tool number |
 | run_time | u32 | Elapsed program time, s |
 | limits | u8 | Axis at a soft limit: bit 2n at min, bit 2n+1 at max, for X, Y, Z |
-| machine | u8 | Bit 0 every joint is homed; bit 1 spindle turning CW; bit 2 spindle turning CCW |
+| machine | u8 | Bit 0 every joint is homed; bit 1 spindle turning CW; bit 2 spindle turning CCW; bit 3 homed with Z at the safe height or above |
 | page | u8 | Index of the slow page below |
 | page_data | 32 x u8 | Slow page contents |
 
@@ -302,6 +302,11 @@ result that arrives later still reaches it.
 | Power off | `state(STATE_OFF)`, not MDI |
 | Spindle | `spindle()` in manual mode, not MDI |
 | Clear rotation | `G10 L2 P0 R0` |
+
+The safe height is the Z of the Safe Z command. Go X0 Y0 is rejected while the
+machine Z is more than 0.01 mm below it, whatever the pendant shows. Tested
+against the simulator: rejected with Z low and after an aborted Safe Z, accepted
+once Safe Z had finished.
 
 Power on runs on the worker: while LinuxCNC is in E-stop it sends
 `state(STATE_ESTOP_RESET)` and waits up to 1.5 s for it to leave E-stop,

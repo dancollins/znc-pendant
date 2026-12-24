@@ -224,5 +224,12 @@ void screenshots_run(void)
     ui_toggle_sheet();
     shot("31-rotated-sheet");
 
+    ui_toggle_sheet();
+    input_set_deadman(true);
+    send((struct request_msg){.action = ACTION_SAFE_Z});
+    k_msleep(600);
+    input_set_deadman(false);
+    shot("32-jog-safe-z");
+
     nsi_exit(0);
 }

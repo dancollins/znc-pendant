@@ -22,6 +22,7 @@ FLAG_SPINDLE_EDIT = 0x04
 MACHINE_HOMED = 0x01
 SPINDLE_CW_FLAG = 0x02
 SPINDLE_CCW_FLAG = 0x04
+AT_SAFE_Z_FLAG = 0x08
 
 STEPS_MM = (0.01, 0.1, 1.0)
 PARAM_COUNT = 4
@@ -236,13 +237,18 @@ class HostFrame:
     run_time: int = 0
     limits: int = 0
     homed: bool = False
+    at_safe_z: bool = False
     spindle_dir: SpindleDir = SpindleDir.OFF
     page: int = 0
     page_data: bytes = b""
 
     def flags(self) -> int:
         spindle = {SpindleDir.CW: SPINDLE_CW_FLAG, SpindleDir.CCW: SPINDLE_CCW_FLAG}
-        return (MACHINE_HOMED if self.homed else 0) | spindle.get(self.spindle_dir, 0)
+        return (
+            (MACHINE_HOMED if self.homed else 0)
+            | (AT_SAFE_Z_FLAG if self.at_safe_z else 0)
+            | spindle.get(self.spindle_dir, 0)
+        )
 
     def pack(self) -> bytes:
         return HOST_FMT.pack(
@@ -285,6 +291,7 @@ class HostFrame:
             run_time=v[15],
             limits=v[16],
             homed=bool(v[17] & MACHINE_HOMED),
+            at_safe_z=bool(v[17] & AT_SAFE_Z_FLAG),
             spindle_dir=spindle_dir_from_flags(v[17]),
             page=v[18],
             page_data=v[19],

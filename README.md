@@ -166,7 +166,7 @@ interpreter is idle:
 |--------|-------------|
 | Zero axis | `G10 L20 P0 X0` (Y0, Z0) |
 | Zero all | `G10 L20 P0 X0 Y0 Z0` |
-| Go X0 Y0 | `G0 X0 Y0` (a rapid at the current Z) |
+| Go X0 Y0 | `G0 X0 Y0`, only with Z at the Safe Z height or above |
 | Safe Z | `G53 G0 Z0` |
 | Load probe | `M6 T99` (runs your M6 remap, so the machine moves) |
 | Probe | The PrintNC's probe routine for the page and target: `probe_corner`, `probe_corner_in`, `probe_x`, `probe_y`, `probe_z`, `probe_boss`, `probe_hole`, `probe_web`, `probe_slot`, `probe_angle`, `probe_calibrate` or `probe_runout` (see [protocol](docs/spec/protocol.md#requests)) |
@@ -175,7 +175,8 @@ interpreter is idle:
 Override any of them on the `loadusr` line with `--command ACTION=MDI`, for
 example `--command "SAFE_Z=G53 G0 Z-5"`. Action names are `ZERO_AXIS`,
 `ZERO_ALL`, `GOTO_XY0`, `SAFE_Z`, `LOAD_PROBE` and `CLEAR_ROTATION`; the probe
-calls are fixed.
+calls are fixed. `SAFE_Z` must be a `G53` move with a Z value: that height is
+also what Go X0 Y0 checks.
 
 Probing needs your config's probe routines on its `SUBROUTINE_PATH`.
 

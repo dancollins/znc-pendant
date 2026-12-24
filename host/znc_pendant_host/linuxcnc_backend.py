@@ -9,11 +9,15 @@ import threading
 import time
 from typing import Dict, List, Optional
 
+from .commands import lift_height
 from .machine import Machine, Message, ProbeSettings, SpindleSettings, Status, fill_ini
 from .protocol import MessageKind, Result, SpindleDir, State, wrap_s32
 
 DEFAULT_ALONG_MM = 5.0
 LIMIT_EPS_MM = 0.001
+LIFT_EPS_MM = 0.01
+MM_PER_INCH = 25.4
+G20_ACTIVE = 200
 
 log = logging.getLogger("znc_pendant.linuxcnc")
 
@@ -36,6 +40,15 @@ ESTOP_STUCK = (
 )
 NOT_ON = "Power on failed: the machine did not switch on."
 
+
+
+def z_reached(stat, lift: str) -> bool:
+    height = lift_height(lift)
+    if height is None:
+        return False
+    if G20_ACTIVE in stat.gcodes:
+        height *= MM_PER_INCH
+    return stat.position[2] >= (height - LIFT_EPS_MM) * stat.linear_units
 
 
 class LinuxCNCMachine(Machine):
@@ -96,6 +109,13 @@ class LinuxCNCMachine(Machine):
 
     def mdi(self, request_id: int, text: str) -> None:
         self._start(request_id, self._run_mdi, text)
+
+    def z_at_or_above(self, lift: str) -> bool:
+        try:
+            self._stat.poll()
+        except self._lc.error:
+            return False
+        return z_reached(self._stat, lift)
 
     def home_all(self, request_id: int) -> None:
         self._start(request_id, self._run_home)

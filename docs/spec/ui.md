@@ -64,7 +64,7 @@ sheet gives the angle.
 
 Messages replace the state in the top bar for 1.5 s, at the same bar height;
 text too wide for 20 px drops to 16 px. `HOLD BUTTON`, `BUSY`,
-`PICK A TARGET`, `LOAD PROBE`, `PROBE LOADED` and `PROGRAM RUNNING` are amber;
+`PICK A TARGET`, `LOAD PROBE`, `PROBE LOADED`, `SAFE Z FIRST` and `PROGRAM RUNNING` are amber;
 `REJECTED` and `FAILED` are red. `HOLD BUTTON`
 shows when a command is pressed or the wheel turned without the dead-man, and
 clears as soon as the dead-man is pressed. `X+ LIMIT` (and so on for each axis and
@@ -84,10 +84,12 @@ decimals.
 ## Pages
 
 **Jog.** Three DRO rows (X, Y, Z) with a coloured axis stripe, and a column
-beside them: step chips 1 and 0.1 mm, then Safe Z (`G53 G0 Z0`). Tapping a row
+beside them, as tall as the rows: step chips 1 and 0.1 mm. Tapping a row
 selects the axis; tapping a chip selects the step. The selected row has white
 text and is outlined blue on dark blue; the dead-man does not change it. Below,
-a full-width Go X0 Y0.
+after a 30 px gap that keeps them clear of the Z row, Safe Z (`G53 G0 Z0`) and
+Go X0 Y0 side by side. Go X0 Y0 is grey and shows `SAFE Z FIRST` until Z is at
+the safe height or above.
 
 **Probing grid.** Twelve tiles, 3 x 4: Outside, Inside, Top, Boss, Hole,
 Angle, Web, Slot, Zero, Calibrate, Runout, Setup. Each opens a full page; none

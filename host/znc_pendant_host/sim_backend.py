@@ -5,6 +5,7 @@ import re
 import time
 from typing import Callable, Dict, List, Optional, Tuple
 
+from .commands import lift_height
 from .machine import Machine, Message, ProbeSettings, SpindleSettings, Status, fill_ini
 from .protocol import MessageKind, Result, SpindleDir, State
 
@@ -14,6 +15,7 @@ AXIS_MAX_VEL_MM_S = (133.3, 83.3, 83.3)
 AXIS_MAX_ACCEL_MM_S2 = (1000.0, 1000.0, 1000.0)
 AXIS_LIMITS_MM = ((-356.0, 0.0), (-596.0, 0.0), (-200.0, 0.001))
 LIMIT_EPS_MM = 0.001
+LIFT_EPS_MM = 0.01
 START_MACHINE_MM = (-180.0, -300.0, -50.0)
 START_WORK_MM = (123.456, -20.5, 5.0)
 PROGRAM_LINES = 1200
@@ -239,6 +241,10 @@ class SimMachine(Machine):
             return
         self._machine_mm = target
         self._results[request_id] = Result.DONE
+
+    def z_at_or_above(self, lift: str) -> bool:
+        height = lift_height(lift)
+        return height is not None and self._machine_mm[2] >= height - LIFT_EPS_MM
 
     def _post(self, kind: MessageKind, text: str) -> None:
         self._messages.append((max(self._clock(), self._busy_until), Message(kind, text)))

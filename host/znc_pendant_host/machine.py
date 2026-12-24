@@ -114,6 +114,10 @@ class Machine(ABC):
         ...
 
     @abstractmethod
+    def z_at_or_above(self, lift: str) -> bool:
+        ...
+
+    @abstractmethod
     def home_all(self, request_id: int) -> None:
         ...
 

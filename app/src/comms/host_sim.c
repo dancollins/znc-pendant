@@ -319,6 +319,10 @@ static void run_action(const struct pendant_state* p)
             memcpy(sim.offset_um, sim.machine_um, sizeof(sim.offset_um));
             break;
         case ACTION_GOTO_XY0:
+            if (sim.machine_um[AXIS_Z] < SAFE_Z_UM) {
+                sim.result = RESULT_REJECTED;
+                return;
+            }
             LOG_INF("go X0 Y0");
             sim.machine_um[AXIS_X] = sim.offset_um[AXIS_X];
             sim.machine_um[AXIS_Y] = sim.offset_um[AXIS_Y];
@@ -436,6 +440,9 @@ void host_sim_exchange(const struct pendant_state* p, struct host_state* h)
     }
     if (sim.homed && sim.reported != MACHINE_HOMING) {
         h->flags |= WIRE_MACHINE_HOMED;
+        if (sim.machine_um[AXIS_Z] >= SAFE_Z_UM) {
+            h->flags |= WIRE_AT_SAFE_Z;
+        }
     }
     for (int i = 0; i < AXIS_COUNT; i++) {
         h->pos_um[i] = sim.machine_um[i] - sim.offset_um[i];

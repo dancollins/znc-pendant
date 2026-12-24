@@ -2,7 +2,7 @@ import struct
 
 import pytest
 
-from znc_pendant_host.commands import probe_arg
+from znc_pendant_host.commands import parse_overrides, probe_arg
 from znc_pendant_host.component import Component
 from znc_pendant_host.emulator import PendantEmulator
 from znc_pendant_host.protocol import (
@@ -15,7 +15,7 @@ from znc_pendant_host.protocol import (
     State,
     wrap_s32,
 )
-from znc_pendant_host.linuxcnc_backend import parse_message, tool_prompt
+from znc_pendant_host.linuxcnc_backend import parse_message, tool_prompt, z_reached
 from znc_pendant_host.machine import Message, fill_ini
 from znc_pendant_host.sim_backend import PROBE_ERROR, SimMachine
 
@@ -165,6 +165,62 @@ def test_action_rejected_without_deadman(rig):
     assert pendant.host.action_result == Result.REJECTED
 
 
+def test_goto_blocked_until_z_is_safe(rig):
+    pendant, machine = rig[2], rig[3]
+    pendant.state.deadman = True
+    run(rig, 0.1)
+    assert pendant.host.at_safe_z is False
+    pendant.press(Action.GOTO_XY0)
+    run(rig, 0.2)
+    assert machine.mdi_log == []
+    assert pendant.host.action_result == Result.REJECTED
+    pendant.press(Action.SAFE_Z)
+    run(rig, 0.5)
+    assert pendant.host.at_safe_z is True
+    pendant.press(Action.GOTO_XY0)
+    run(rig, 0.5)
+    assert machine.mdi_log == ["G53 G0 Z0", "G0 X0 Y0"]
+    assert pendant.host.action_result == Result.DONE
+
+
+def test_not_at_safe_z_before_homing(rig):
+    pendant, machine = rig[2], rig[3]
+    machine._homed = False
+    machine._machine_mm[2] = 0.0
+    run(rig, 0.1)
+    assert pendant.host.at_safe_z is False
+
+
+class HeightStat:
+    def __init__(self, z, gcodes=(0, 210), linear_units=1.0):
+        self.position = (5.0, 5.0, z)
+        self.gcodes = gcodes
+        self.linear_units = linear_units
+
+
+@pytest.mark.parametrize(
+    "stat,lift,reached",
+    [
+        (HeightStat(0.0), "G53 G0 Z0", True),
+        (HeightStat(-0.02), "G53 G0 Z0", False),
+        (HeightStat(-5.0), "G53 G0 Z-5", True),
+        (HeightStat(-1.0), "G53 G0 Z-5", True),
+        (HeightStat(-6.0), "G53 G0 Z-5", False),
+        (HeightStat(-25.4, gcodes=(0, 200)), "G53 G0 Z-1", True),
+        (HeightStat(-1.0, linear_units=1 / 25.4), "G53 G0 Z-25.4", True),
+        (HeightStat(-1.1, linear_units=1 / 25.4), "G53 G0 Z-25.4", False),
+        (HeightStat(0.0), "G0 Z0", False),
+    ],
+)
+def test_z_reached(stat, lift, reached):
+    assert z_reached(stat, lift) is reached
+
+
+def test_safe_z_override_needs_a_g53_height():
+    with pytest.raises(SystemExit, match="G53"):
+        parse_overrides(["SAFE_Z=G0 Z10"])
+
+
 def test_newer_press_replaces_unacked(rig):
     run(rig, 0.1)
     pendant, machine, host_end = rig[2], rig[3], rig[4]
@@ -220,8 +276,6 @@ def test_face_probe_refused_without_step_out():
 
 
 def test_probe_override_refused():
-    from znc_pendant_host.commands import parse_overrides
-
     with pytest.raises(SystemExit):
         parse_overrides(["PROBE=o<x> call"])
     assert parse_overrides(["SAFE_Z=G53 G0 Z-5"])[Action.SAFE_Z] == "G53 G0 Z-5"

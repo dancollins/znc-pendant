@@ -1,23 +1,23 @@
 #include "pages.h"
 #include "ui/fonts/font_mono_28.h"
-#include "ui/fonts/font_sans_14.h"
 #include "ui/fonts/font_sans_16.h"
 #include "ui/fonts/font_sans_20.h"
 #include "ui/format.h"
 #include "ui/symbols/axis_stripe.h"
-#include "ui/symbols/icons.h"
 #include "ui/theme.h"
 #include "ui/ui.h"
 #include "ui/widgets.h"
 
 #define STEP_W 50
 #define DRO_W (UI_BODY_W - UI_GAP - STEP_W)
-#define DRO_H 52
-#define GO_Y (AXIS_COUNT * (DRO_H + UI_GAP))
-#define GO_H (UI_TALL_H - GO_Y)
-#define STRIPE_INSET 14
+#define DRO_H 46
+#define ROWS_H (AXIS_COUNT * DRO_H + (AXIS_COUNT - 1) * UI_GAP)
+#define CMD_W ((UI_BODY_W - UI_GAP) / 2)
+#define CMD_H 46
+#define CMD_Y (UI_TALL_H - CMD_H)
+#define STRIPE_INSET 12
 #define CHIP_COUNT 2
-#define SAFE_Z_ICON_Y 6
+#define CHIP_H ((ROWS_H - (CHIP_COUNT - 1) * UI_GAP) / CHIP_COUNT)
 
 static const uint8_t chip_steps[CHIP_COUNT] = {2, 1};
 
@@ -28,6 +28,8 @@ static struct
     lv_obj_t* letters[AXIS_COUNT];
     lv_obj_t* values[AXIS_COUNT];
     lv_obj_t* chips[CHIP_COUNT];
+    lv_obj_t* go_label;
+    bool go_blocked;
 } jog;
 
 static lv_color_t axis_color(enum axis axis)
@@ -56,39 +58,30 @@ static void command_clicked(lv_event_t* e)
     ui_send(&request);
 }
 
-static void create_safe_z(lv_obj_t* parent)
+static void go_clicked(lv_event_t* e)
 {
-    lv_obj_t* btn = ui_button(
-        parent,
-        DRO_W + UI_GAP,
-        CHIP_COUNT * (DRO_H + UI_GAP),
-        STEP_W,
-        DRO_H,
-        command_clicked,
-        (void*)(uintptr_t)ACTION_SAFE_Z);
-    lv_obj_t* icon = icon_create(btn, ICON_ARROW_UP);
-    lv_obj_t* label = ui_label(btn, &font_sans_14, C_TX, "Safe Z");
+    if (jog.go_blocked) {
+        ui_message("SAFE Z FIRST", UI_MESSAGE_WARN);
+        return;
+    }
+    command_clicked(e);
+}
+
+static lv_obj_t* create_command(
+    lv_obj_t* parent,
+    int32_t x,
+    const char* text,
+    lv_event_cb_t cb,
+    enum action action)
+{
+    lv_obj_t* btn =
+        ui_button(parent, x, CMD_Y, CMD_W, CMD_H, cb, (void*)(uintptr_t)action);
+    lv_obj_t* label = ui_label(btn, &font_sans_20, C_TX, text);
 
     ui_style_fill(btn, C_S1);
     ui_style_outline(btn, C_S4, 1);
-    icon_set_color(icon, C_TX2);
-    lv_obj_align(icon, LV_ALIGN_TOP_MID, 0, SAFE_Z_ICON_Y);
-    lv_obj_align(label, LV_ALIGN_BOTTOM_MID, 0, -SAFE_Z_ICON_Y);
-}
-
-static void create_go(lv_obj_t* parent)
-{
-    lv_obj_t* go = ui_button(
-        parent,
-        0,
-        GO_Y,
-        UI_BODY_W,
-        GO_H,
-        command_clicked,
-        (void*)(uintptr_t)ACTION_GOTO_XY0);
-    ui_style_fill(go, C_S1);
-    ui_style_outline(go, C_S4, 1);
-    lv_obj_center(ui_label(go, &font_sans_20, C_TX, "Go X0 Y0"));
+    lv_obj_center(label);
+    return label;
 }
 
 lv_obj_t* jog_page_create(lv_obj_t* parent)
@@ -118,9 +111,9 @@ lv_obj_t* jog_page_create(lv_obj_t* parent)
         lv_obj_t* chip = ui_button(
             parent,
             DRO_W + UI_GAP,
-            i * (DRO_H + UI_GAP),
+            i * (CHIP_H + UI_GAP),
             STEP_W,
-            DRO_H,
+            CHIP_H,
             step_clicked,
             (void*)(uintptr_t)chip_steps[i]);
 
@@ -129,13 +122,21 @@ lv_obj_t* jog_page_create(lv_obj_t* parent)
         lv_obj_center(ui_label(chip, &font_sans_16, C_TX, text));
     }
 
-    create_safe_z(parent);
-    create_go(parent);
+    create_command(parent, 0, "Safe Z", command_clicked, ACTION_SAFE_Z);
+    jog.go_label = create_command(
+        parent,
+        CMD_W + UI_GAP,
+        "Go X0 Y0",
+        go_clicked,
+        ACTION_GOTO_XY0);
     return parent;
 }
 
 void jog_page_update(const struct ui_view* v)
 {
+    jog.go_blocked = !v->machine.at_safe_z;
+    lv_obj_set_style_text_color(jog.go_label, jog.go_blocked ? C_TX3 : C_TX, 0);
+
     for (int i = 0; i < AXIS_COUNT; i++) {
         const bool selected = i == (int)v->axis;
         const lv_color_t text = selected ? C_WHITE : C_TX;

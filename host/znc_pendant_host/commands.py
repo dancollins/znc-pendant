@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import re
 from typing import Dict, Optional, Sequence
 
 from .machine import ProbeSettings
 from .protocol import PARAM_COUNT, PROBE_ZERO_FLAG, Action, SpindleDir
 
 AXES = "XYZ"
+LIFT = re.compile(r"\bG53(?![\d.]).*?Z\s*([-+]?(?:\d+\.?\d*|\.\d+))", re.IGNORECASE)
 
 DEFAULT_COMMANDS: Dict[Action, str] = {
     Action.ZERO_AXIS: "G10 L20 P0 {axis}0",
@@ -45,6 +47,11 @@ PROBE_FACES = {3: ("x", -1), 5: ("x", 1), 1: ("y", 1), 7: ("y", -1)}
 PROBE_TOP = CENTRE
 ANGLE_POINTS = range(2, 21)
 RUNOUT_ANGLES = range(2, 37)
+
+
+def lift_height(text: str) -> Optional[float]:
+    match = LIFT.search(text)
+    return float(match.group(1)) if match else None
 
 
 def probe_arg(target: int, mode: int) -> int:
@@ -161,5 +168,7 @@ def parse_overrides(items) -> Dict[Action, str]:
         action = Action[name.strip().upper()]
         if action not in DEFAULT_COMMANDS:
             raise SystemExit(f"--command {action.name}: only MDI requests can be changed")
+        if action == Action.SAFE_Z and lift_height(text) is None:
+            raise SystemExit("--command SAFE_Z: must be a G53 move with a Z value")
         commands[action] = text.strip()
     return commands

@@ -231,5 +231,9 @@ void screenshots_run(void)
     input_set_deadman(false);
     shot("32-jog-safe-z");
 
+    host_sim_set_protocol(PROTOCOL_VERSION + 1);
+    k_msleep(400);
+    shot("33-update-needed");
+
     nsi_exit(0);
 }

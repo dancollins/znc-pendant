@@ -55,7 +55,7 @@ static void dir_clicked(lv_event_t* e)
         ui_message("PROGRAM RUNNING", UI_MESSAGE_WARN);
         return;
     }
-    if (dir != SPINDLE_OFF && spindle.tool == PROBE_TOOL) {
+    if (dir != SPINDLE_OFF && spindle.tool == WIRE_PROBE_TOOL) {
         ui_message("PROBE LOADED", UI_MESSAGE_WARN);
         return;
     }

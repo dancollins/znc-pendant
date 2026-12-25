@@ -20,4 +20,5 @@ if [ -d /config/subroutines ]; then
     sed -i "/^HALFILE = \/work\/host\/hal\/znc-pendant.hal/a ${probe_hal}" znc.ini
     sed -n '/^\[PROBE\]/,/^\[/{/^\[PROBE\]/p;/^[A-Z_0-9]* *=/p}' "${ini}" >> znc.ini
 fi
+printf '\n[ZNC_PENDANT]\nPORT = /dev/ttyUSB0\n' >> znc.ini
 exec linuxcnc znc.ini

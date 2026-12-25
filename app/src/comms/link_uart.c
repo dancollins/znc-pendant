@@ -10,11 +10,13 @@
 #define LINK_NODE DT_CHOSEN(znc_link_uart)
 #define RX_RING_SIZE 512
 
+BUILD_ASSERT(DT_PROP(LINK_NODE, current_speed) == WIRE_BAUD);
+
 static const struct device* const uart = DEVICE_DT_GET(LINK_NODE);
 
 RING_BUF_DECLARE(rx_ring, RX_RING_SIZE);
 
-static uint8_t tx_buf[WIRE_HOST_FRAME_MAX];
+static uint8_t tx_buf[WIRE_PENDANT_SEND_MAX];
 static size_t tx_len;
 static size_t tx_pos;
 static atomic_t tx_busy;

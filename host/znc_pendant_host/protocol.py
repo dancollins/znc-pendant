@@ -3,103 +3,86 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Iterator, List, Optional, Union
+from typing import Any, Dict, Iterator, List, Optional, Union
 
-BAUD = 921600
-PENDANT_PERIOD_S = 0.010
-HOST_PERIOD_S = 0.020
-LINK_TIMEOUT_S = 0.100
-PAGE_SIZE = 32
-MAX_FRAME = 128
+from .definition import DEFINITION, UNKNOWN_PROTOCOL, Field
 
-PENDANT_TYPE = 0x11
-HOST_TYPE = 0x21
-
-FLAG_DEADMAN = 0x01
-FLAG_JOG_PAGE = 0x02
-FLAG_SPINDLE_EDIT = 0x04
-
-MACHINE_HOMED = 0x01
-SPINDLE_CW_FLAG = 0x02
-SPINDLE_CCW_FLAG = 0x04
-AT_SAFE_Z_FLAG = 0x08
-
-STEPS_MM = (0.01, 0.1, 1.0)
-PARAM_COUNT = 4
-PROBE_ZERO_FLAG = 0x80
-
-
-class Action(IntEnum):
-    NONE = 0
-    ZERO_AXIS = 1
-    ZERO_ALL = 2
-    GOTO_XY0 = 3
-    SAFE_Z = 4
-    LOAD_PROBE = 5
-    PROBE = 6
-    HOME_ALL = 7
-    RESUME = 8
-    POWER_ON = 9
-    POWER_OFF = 10
-    SPINDLE = 11
-    CLEAR_ROTATION = 12
-
-
-class SpindleDir(IntEnum):
-    OFF = 0
-    CW = 1
-    CCW = 2
-
-
-class Result(IntEnum):
-    PENDING = 0
-    DONE = 1
-    REJECTED = 2
-    FAILED = 3
-
-
-class State(IntEnum):
-    OFFLINE = 0
-    IDLE = 1
-    JOG = 2
-    RUN = 3
-    HOLD = 4
-    PROBE = 5
-    ALARM = 6
-    MDI = 7
-    HOMING = 8
-    ESTOP = 9
-    OFF = 10
-
-
-class Page(IntEnum):
-    FILE = 0
-    LINE_TEXT = 1
-    WORK_OFFSET = 2
-    PROBE = 3
-    PROMPT = 4
-    MESSAGE_0 = 5
-    MESSAGE_1 = 6
-    MESSAGE_2 = 7
-    SPINDLE = 8
-
-
-PAGE_COUNT = len(Page)
-MESSAGE_HEADER = 2
-MESSAGE_CHUNK = 30
-MESSAGE_PARTS = 3
+BAUD = DEFINITION.link["baud"]
+PENDANT_PERIOD_S = DEFINITION.link["pendant_period_ms"] / 1000.0
+VERSION_PERIOD_S = DEFINITION.link["version_period_ms"] / 1000.0
+HOST_PERIOD_S = DEFINITION.link["host_period_ms"] / 1000.0
+LINK_TIMEOUT_S = DEFINITION.link["timeout_ms"] / 1000.0
+PAGE_SIZE = DEFINITION.constants["PAGE_SIZE"]
+MAX_ENCODED = DEFINITION.constants["MAX_ENCODED"]
+PARAM_COUNT = DEFINITION.constants["PARAM_COUNT"]
+PROBE_ZERO_FLAG = DEFINITION.constants["PROBE_ZERO"]
+PROBE_TOOL = DEFINITION.constants["PROBE_TOOL"]
+MESSAGE_PARTS = DEFINITION.constants["MESSAGE_PARTS"]
+MESSAGE_CHUNK = DEFINITION.constants["MESSAGE_CHUNK"]
 MESSAGE_MAX = MESSAGE_CHUNK * MESSAGE_PARTS
+STEPS_MM = tuple(um / 1000.0 for um in DEFINITION.jog_steps_um)
+
+FLAG_DEADMAN = DEFINITION.flags["pendant"]["DEADMAN"]
+FLAG_JOG_PAGE = DEFINITION.flags["pendant"]["JOG_PAGE"]
+FLAG_SPINDLE_EDIT = DEFINITION.flags["pendant"]["SPINDLE_EDIT"]
+MACHINE_HOMED = DEFINITION.flags["machine"]["HOMED"]
+SPINDLE_CW_FLAG = DEFINITION.flags["machine"]["SPINDLE_CW"]
+SPINDLE_CCW_FLAG = DEFINITION.flags["machine"]["SPINDLE_CCW"]
+AT_SAFE_Z_FLAG = DEFINITION.flags["machine"]["AT_SAFE_Z"]
+
+Action = IntEnum("Action", DEFINITION.enums["action"], module=__name__)
+SpindleDir = IntEnum("SpindleDir", DEFINITION.enums["spindle_dir"], module=__name__)
+Result = IntEnum("Result", DEFINITION.enums["result"], module=__name__)
+State = IntEnum("State", DEFINITION.enums["machine_state"], module=__name__)
+Page = IntEnum("Page", DEFINITION.enums["page"], module=__name__)
+MessageKind = IntEnum("MessageKind", DEFINITION.enums["message_kind"], module=__name__)
+ProbeTarget = IntEnum("ProbeTarget", DEFINITION.enums["probe_target"], module=__name__)
+PAGE_COUNT = len(Page)
+
+HEADER = struct.Struct("<BH")
+CRC = struct.Struct("<H")
 
 
-class MessageKind(IntEnum):
-    INFO = 0
-    ERROR = 1
+class Layout:
+    def __init__(self, fields: List[Field]) -> None:
+        self._fields = fields
+        self._struct = struct.Struct("<" + "".join(f.code for f in fields))
+        self.size = self._struct.size
 
-PENDANT_FMT = struct.Struct("<BBBBBiHBBHH4i")
-HOST_FMT = struct.Struct("<BBB3iHBIIHHHHHIBBB32s")
+    def pack(self, **values: Any) -> bytes:
+        flat: List[Any] = []
+        for f in self._fields:
+            value = values.pop(f.name)
+            if f.count is None or f.is_bytes:
+                flat.append(value)
+            elif len(value) != f.count:
+                raise ValueError(f"{f.name} needs {f.count} values")
+            else:
+                flat += value
+        if values:
+            raise ValueError(f"no such fields: {', '.join(values)}")
+        return self._struct.pack(*flat)
+
+    def unpack(self, data: bytes) -> Dict[str, Any]:
+        flat = iter(self._struct.unpack(data))
+        return {
+            f.name: next(flat)
+            if f.count is None or f.is_bytes
+            else [next(flat) for _ in range(f.count)]
+            for f in self._fields
+        }
 
 
-def crc16(data: bytes, crc: int = 0xFFFF) -> int:
+FRAMES = {name: Layout(fields) for name, fields in DEFINITION.frames.items()}
+PAGES = {name: Layout(fields) for name, fields in DEFINITION.pages.items()}
+TYPES = DEFINITION.frame_types
+
+
+def with_header(name: str, protocol: int, body: bytes) -> bytes:
+    return HEADER.pack(TYPES[name], protocol) + body
+
+
+def crc16(data: bytes, crc: int = DEFINITION.link["crc_seed"]) -> int:
     for byte in data:
         crc ^= byte << 8
         for _ in range(8):
@@ -143,7 +126,7 @@ def cobs_decode(data: bytes) -> Optional[bytes]:
 
 
 def frame(payload: bytes) -> bytes:
-    return cobs_encode(payload + struct.pack("<H", crc16(payload))) + b"\x00"
+    return cobs_encode(payload + CRC.pack(crc16(payload))) + b"\x00"
 
 
 def wrap_s32(value: int) -> int:
@@ -166,58 +149,61 @@ class PendantFrame:
     spindle_override: int = 100
     params: List[int] = field(default_factory=lambda: [0] * PARAM_COUNT)
 
-    def pack(self) -> bytes:
-        flags = (
-            (FLAG_DEADMAN if self.deadman else 0)
+    def pack(self, protocol: int) -> bytes:
+        body = FRAMES["pendant"].pack(
+            seq=self.seq & 0xFF,
+            flags=(FLAG_DEADMAN if self.deadman else 0)
             | (FLAG_JOG_PAGE if self.jog_page else 0)
-            | (FLAG_SPINDLE_EDIT if self.spindle_edit else 0)
+            | (FLAG_SPINDLE_EDIT if self.spindle_edit else 0),
+            axis=self.axis,
+            step=self.step,
+            jog_count=wrap_s32(self.jog_count),
+            action_id=self.action_id & 0xFFFF,
+            action=int(self.action),
+            arg=self.arg,
+            spindle_rpm=clamp_u16(self.spindle_rpm),
+            spindle_override=clamp_u16(self.spindle_override),
+            params=[wrap_s32(v) for v in self.params],
         )
-        return PENDANT_FMT.pack(
-            PENDANT_TYPE,
-            self.seq & 0xFF,
-            flags,
-            self.axis,
-            self.step,
-            wrap_s32(self.jog_count),
-            self.action_id & 0xFFFF,
-            int(self.action),
-            self.arg,
-            clamp_u16(self.spindle_rpm),
-            clamp_u16(self.spindle_override),
-            *(wrap_s32(v) for v in self.params),
-        )
+        return with_header("pendant", protocol, body)
 
     @classmethod
-    def unpack(cls, payload: bytes) -> "PendantFrame":
-        (
-            _,
-            seq,
-            flags,
-            axis,
-            step,
-            count,
-            aid,
-            action,
-            arg,
-            rpm,
-            override,
-            *params,
-        ) = PENDANT_FMT.unpack(payload)
+    def unpack(cls, body: bytes) -> "PendantFrame":
+        v = FRAMES["pendant"].unpack(body)
+        flags = v.pop("flags")
+        action = v.pop("action")
         return cls(
-            seq=seq,
+            **v,
             deadman=bool(flags & FLAG_DEADMAN),
             jog_page=bool(flags & FLAG_JOG_PAGE),
-            axis=axis,
-            step=step,
-            jog_count=count,
-            action_id=aid,
-            action=Action(action) if action in Action._value2member_map_ else Action.NONE,
-            arg=arg,
             spindle_edit=bool(flags & FLAG_SPINDLE_EDIT),
-            spindle_rpm=rpm,
-            spindle_override=override,
-            params=list(params),
+            action=Action(action) if action in Action._value2member_map_ else Action.NONE,
         )
+
+
+@dataclass
+class VersionFrame:
+    version: str = ""
+    protocol: int = UNKNOWN_PROTOCOL
+
+    def pack(self) -> bytes:
+        body = FRAMES["version"].pack(version=self.version.encode("ascii"))
+        return with_header("version", self.protocol, body)
+
+    @classmethod
+    def unpack(cls, body: bytes, protocol: int) -> "VersionFrame":
+        text = FRAMES["version"].unpack(body)["version"].split(b"\0")[0]
+        return cls(version=text.decode("ascii", "replace"), protocol=protocol)
+
+
+@dataclass
+class OtherProtocol:
+    frame_type: int
+    protocol: int
+
+    @property
+    def from_pendant(self) -> bool:
+        return self.frame_type == TYPES["pendant"]
 
 
 @dataclass
@@ -250,51 +236,41 @@ class HostFrame:
             | spindle.get(self.spindle_dir, 0)
         )
 
-    def pack(self) -> bytes:
-        return HOST_FMT.pack(
-            HOST_TYPE,
-            self.seq & 0xFF,
-            int(self.state),
-            *[wrap_s32(p) for p in self.pos_um],
-            self.action_ack & 0xFFFF,
-            int(self.action_result),
-            self.line & 0xFFFFFFFF,
-            self.lines & 0xFFFFFFFF,
-            clamp_u16(self.feed_override),
-            clamp_u16(self.spindle_override),
-            clamp_u16(self.spindle_rpm),
-            clamp_u16(self.feed),
-            clamp_u16(self.tool),
-            self.run_time & 0xFFFFFFFF,
-            self.limits & 0xFF,
-            self.flags(),
-            self.page,
-            self.page_data[:PAGE_SIZE].ljust(PAGE_SIZE, b"\x00"),
+    def pack(self, protocol: int) -> bytes:
+        body = FRAMES["host"].pack(
+            seq=self.seq & 0xFF,
+            state=int(self.state),
+            pos_um=[wrap_s32(p) for p in self.pos_um],
+            action_ack=self.action_ack & 0xFFFF,
+            action_result=int(self.action_result),
+            line=self.line & 0xFFFFFFFF,
+            lines=self.lines & 0xFFFFFFFF,
+            feed_override=clamp_u16(self.feed_override),
+            spindle_override=clamp_u16(self.spindle_override),
+            spindle_rpm=clamp_u16(self.spindle_rpm),
+            feed=clamp_u16(self.feed),
+            tool=clamp_u16(self.tool),
+            run_time=self.run_time & 0xFFFFFFFF,
+            limits=self.limits & 0xFF,
+            flags=self.flags(),
+            page=self.page,
+            page_data=self.page_data[:PAGE_SIZE],
         )
+        return with_header("host", protocol, body)
 
     @classmethod
-    def unpack(cls, payload: bytes) -> "HostFrame":
-        v = HOST_FMT.unpack(payload)
+    def unpack(cls, body: bytes) -> "HostFrame":
+        v = FRAMES["host"].unpack(body)
+        flags, state, result = v.pop("flags"), v.pop("state"), v.pop("action_result")
         return cls(
-            seq=v[1],
-            state=State(v[2]) if v[2] in State._value2member_map_ else State.OFFLINE,
-            pos_um=list(v[3:6]),
-            action_ack=v[6],
-            action_result=Result(v[7]) if v[7] in Result._value2member_map_ else Result.FAILED,
-            line=v[8],
-            lines=v[9],
-            feed_override=v[10],
-            spindle_override=v[11],
-            spindle_rpm=v[12],
-            feed=v[13],
-            tool=v[14],
-            run_time=v[15],
-            limits=v[16],
-            homed=bool(v[17] & MACHINE_HOMED),
-            at_safe_z=bool(v[17] & AT_SAFE_Z_FLAG),
-            spindle_dir=spindle_dir_from_flags(v[17]),
-            page=v[18],
-            page_data=v[19],
+            **v,
+            state=State(state) if state in State._value2member_map_ else State.OFFLINE,
+            action_result=Result(result)
+            if result in Result._value2member_map_
+            else Result.FAILED,
+            homed=bool(flags & MACHINE_HOMED),
+            at_safe_z=bool(flags & AT_SAFE_Z_FLAG),
+            spindle_dir=spindle_dir_from_flags(flags),
         )
 
 
@@ -310,25 +286,37 @@ def clamp_u16(value: int) -> int:
     return max(0, min(0xFFFF, int(value)))
 
 
-Decoded = Union[PendantFrame, HostFrame]
+Decoded = Union[PendantFrame, VersionFrame, HostFrame, OtherProtocol]
 
-_LAYOUT = {PENDANT_TYPE: (PENDANT_FMT.size, PendantFrame), HOST_TYPE: (HOST_FMT.size, HostFrame)}
+FRAME_CLASSES = {"pendant": PendantFrame, "host": HostFrame}
 
 
-def decode_payload(raw: bytes) -> Optional[Decoded]:
-    if len(raw) < 3:
+def protocols_match(ours: int, theirs: int) -> bool:
+    return ours == theirs and ours != UNKNOWN_PROTOCOL
+
+
+def decode_payload(raw: bytes, ours: int) -> Optional[Decoded]:
+    if len(raw) < HEADER.size + CRC.size:
         return None
-    payload, crc = raw[:-2], struct.unpack("<H", raw[-2:])[0]
+    payload, crc = raw[: -CRC.size], CRC.unpack(raw[-CRC.size :])[0]
     if crc16(payload) != crc:
         return None
-    layout = _LAYOUT.get(payload[0])
-    if layout is None or layout[0] != len(payload):
-        return None
-    return layout[1].unpack(payload)
+    frame_type, protocol = HEADER.unpack_from(payload)
+    body = payload[HEADER.size :]
+    if frame_type == TYPES["version"]:
+        good = len(body) == FRAMES["version"].size
+        return VersionFrame.unpack(body, protocol) if good else None
+    for name, frame_class in FRAME_CLASSES.items():
+        if frame_type == TYPES[name]:
+            if not protocols_match(ours, protocol):
+                return OtherProtocol(frame_type, protocol)
+            return frame_class.unpack(body) if len(body) == FRAMES[name].size else None
+    return None
 
 
 class StreamDecoder:
-    def __init__(self) -> None:
+    def __init__(self, protocol: int) -> None:
+        self._protocol = protocol
         self._buf = bytearray()
         self.bad = 0
 
@@ -337,7 +325,7 @@ class StreamDecoder:
         while True:
             end = self._buf.find(0)
             if end < 0:
-                if len(self._buf) > MAX_FRAME * 2:
+                if len(self._buf) > MAX_ENCODED * 2:
                     self._buf.clear()
                     self.bad += 1
                 return
@@ -345,8 +333,8 @@ class StreamDecoder:
             del self._buf[: end + 1]
             if not chunk:
                 continue
-            raw = cobs_decode(chunk)
-            decoded = decode_payload(raw) if raw is not None else None
+            raw = cobs_decode(chunk) if len(chunk) <= MAX_ENCODED else None
+            decoded = decode_payload(raw, self._protocol) if raw is not None else None
             if decoded is None:
                 self.bad += 1
                 continue

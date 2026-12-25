@@ -3,15 +3,16 @@ import random
 import pytest
 
 from znc_pendant_host.protocol import (
-    HOST_FMT,
-    PENDANT_FMT,
+    FRAMES,
     Action,
     HostFrame,
+    OtherProtocol,
     PendantFrame,
     Result,
     SpindleDir,
     State,
     StreamDecoder,
+    VersionFrame,
     cobs_decode,
     cobs_encode,
     crc16,
@@ -19,6 +20,8 @@ from znc_pendant_host.protocol import (
     jog_delta,
     wrap_s32,
 )
+
+from .fakes import PROTOCOL
 
 
 def test_crc16_ccitt_false_check_value():
@@ -43,8 +46,9 @@ def test_cobs_random_round_trip():
 
 
 def test_frame_sizes():
-    assert PENDANT_FMT.size == 33
-    assert HOST_FMT.size == 75
+    assert FRAMES["pendant"].size == 32
+    assert FRAMES["host"].size == 74
+    assert FRAMES["version"].size == 16
 
 
 def test_pendant_round_trip():
@@ -54,8 +58,14 @@ def test_pendant_round_trip():
         spindle_edit=True, spindle_rpm=18200, spindle_override=135,
         params=[50000, -80000, 3, 2_000_000_000],
     )
-    (out,) = StreamDecoder().feed(frame(f.pack()))
+    (out,) = StreamDecoder(PROTOCOL).feed(frame(f.pack(PROTOCOL)))
     assert out == f
+
+
+@pytest.mark.parametrize("version", ["49185c5", "49185c5+", "unknown", "0123456789abcdef"])
+def test_version_round_trip(version):
+    (out,) = StreamDecoder(PROTOCOL).feed(frame(VersionFrame(version, 3).pack()))
+    assert out == VersionFrame(version, 3)
 
 
 def test_host_round_trip():
@@ -66,31 +76,31 @@ def test_host_round_trip():
         tool=99, run_time=3600, page=1, page_data=b"G1 X10".ljust(32, b"\x00"),
         homed=True, spindle_dir=SpindleDir.CCW,
     )
-    (out,) = StreamDecoder().feed(frame(f.pack()))
+    (out,) = StreamDecoder(PROTOCOL).feed(frame(f.pack(PROTOCOL)))
     assert out == f
 
 
 def test_decoder_skips_garbage_and_resyncs():
-    good = frame(PendantFrame(jog_count=5).pack())
+    good = frame(PendantFrame(jog_count=5).pack(PROTOCOL))
     stream = b"ets Jul 29 2019 boot garbage\r\n\x00" + good[:5] + b"\x00" + good + good
-    d = StreamDecoder()
+    d = StreamDecoder(PROTOCOL)
     out = list(d.feed(stream))
     assert [f.jog_count for f in out] == [5, 5]
     assert d.bad == 2
 
 
 def test_decoder_rejects_bad_crc():
-    payload = PendantFrame(jog_count=5).pack()
+    payload = PendantFrame(jog_count=5).pack(PROTOCOL)
     raw = bytearray(frame(payload))
     raw[2] ^= 0x01
-    d = StreamDecoder()
+    d = StreamDecoder(PROTOCOL)
     assert list(d.feed(bytes(raw))) == []
     assert d.bad >= 1
 
 
 def test_decoder_handles_split_reads():
-    data = frame(PendantFrame(jog_count=9).pack()) * 3
-    d = StreamDecoder()
+    data = frame(PendantFrame(jog_count=9).pack(PROTOCOL)) * 3
+    d = StreamDecoder(PROTOCOL)
     out = []
     for i in range(len(data)):
         out += list(d.feed(data[i : i + 1]))

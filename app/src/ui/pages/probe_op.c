@@ -607,7 +607,7 @@ void probe_op_page_update(const struct ui_view* v)
 {
     bool changed = memcmp(&op.ini, &v->machine.probe, sizeof(op.ini)) != 0;
 
-    op.probe_loaded = !v->machine.link || v->machine.tool == PROBE_TOOL;
+    op.probe_loaded = !v->machine.link || v->machine.tool == WIRE_PROBE_TOOL;
     op.ini = v->machine.probe;
     for (int i = 0; i < SETUP_ROW_COUNT; i++) {
         const int32_t now = probe_setup_value((enum setup_row)i);

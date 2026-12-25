@@ -29,6 +29,9 @@ west flash
 west espressif monitor
 ```
 
+If a clean build (`-p`) cannot find the Zephyr SDK, run the SDK's `setup.sh -c`
+once, or set `ZEPHYR_SDK_INSTALL_DIR` to its folder.
+
 Fonts are generated at build time from `app/src/ui/fonts` with Pillow.
 
 The normal build uses the USB serial port for the LinuxCNC link only, so
@@ -41,31 +44,31 @@ The pendant talks to a small Python program on the LinuxCNC PC, which shows up
 in HAL as the `znc-pendant` component. It drives the axis jog-wheel pins and
 runs the pendant's buttons as MDI. Tested against LinuxCNC 2.9.
 
-### 1. Flash the pendant
+The host program and the firmware must have the same protocol version, so a
+release zip holds both and its updater installs both.
 
-Flash the firmware from your build machine first (see [Build / flash](#build--flash)).
-Settings (in the grid tab) shows the firmware's git hash.
+### 1. Make a release
 
-### 2. Install the host program
+On your build machine, with everything committed and pushed to `main`:
+
+```sh
+west build -p -b cyd/esp32/procpu znc-pendant/app
+python znc-pendant/scripts/release.py
+```
+
+Copy `release-out/znc-pendant-<version>.zip` to the LinuxCNC PC.
+
+### 2. Find the serial port
 
 On the LinuxCNC PC, as the user that runs LinuxCNC:
 
 ```sh
-sudo apt install python3-serial git
-git clone https://github.com/dancollins/znc-pendant.git ~/znc-pendant
-sudo ln -s ~/znc-pendant/host/bin/znc-pendant /usr/local/bin/znc-pendant
+sudo apt install python3-serial pipx
+pipx install esptool
 sudo usermod -aG dialout $USER
 ```
 
-Log out and back in so the `dialout` group applies. The host needs only
-`host/` from the repo and the `hal` and `linuxcnc` modules that LinuxCNC
-installs; no west or Zephyr.
-
-To update later, run `git -C ~/znc-pendant pull` and restart LinuxCNC.
-
-### 3. Find the serial port
-
-Plug the pendant in and run:
+Log out and back in so the `dialout` group applies. Plug the pendant in and run:
 
 ```sh
 ls -l /dev/serial/by-id/
@@ -73,7 +76,24 @@ ls -l /dev/serial/by-id/
 
 The CYD's CH340 shows up as something like `usb-1a86_USB_Serial-if00-port0`.
 Use that `/dev/serial/by-id/...` path rather than `/dev/ttyUSB0`, which can
-change between boots. Check the link before involving LinuxCNC:
+change between boots.
+
+### 3. Install the release
+
+With LinuxCNC stopped:
+
+```sh
+python3 -m zipfile -e znc-pendant-<version>.zip znc-pendant-<version>
+python3 znc-pendant-<version>/update.py --port /dev/serial/by-id/<your-port>
+sudo ln -sf ~/.local/share/znc-pendant/current/host/bin/znc-pendant /usr/local/bin/znc-pendant
+```
+
+This flashes the pendant and installs the host program in
+`~/.local/share/znc-pendant`. The host also needs the `hal` and `linuxcnc`
+modules that LinuxCNC installs; no west or Zephyr. Settings (in the grid tab)
+shows the firmware's git hash.
+
+Check the link before involving LinuxCNC:
 
 ```sh
 znc-pendant --backend sim --port /dev/serial/by-id/<your-port> -v
@@ -81,60 +101,29 @@ znc-pendant --backend sim --port /dev/serial/by-id/<your-port> -v
 
 The pendant's top bar should leave OFFLINE. Stop it with Ctrl-C.
 
-### 4. Add the HAL file
+### Updating
 
-Copy the HAL file into your machine config folder (next to the `.ini`):
+Stop LinuxCNC, extract the new zip into a new folder, run its `update.py` as in
+step 3, and start LinuxCNC. If an update fails, the installed host program is
+unchanged and you can run it again. To go back to the previous release:
 
 ```sh
-cp ~/znc-pendant/host/hal/znc-pendant.hal ~/linuxcnc/configs/<machine>/
+python3 ~/.local/share/znc-pendant/current/update.py --port /dev/serial/by-id/<your-port> --rollback
 ```
 
-Edit the `--port` on its `loadusr` line to the by-id path from step 3. Then add
-it to the `[HAL]` section of your `.ini`, after the existing `HALFILE` lines
-(it needs `servo-thread` and the `axis.*` pins to exist):
+An update never changes your machine's config. Before updating, check
+[Config changes](docs/machine-setup.md#config-changes) for anything to change by
+hand. See
+[Releases and updates](docs/spec/release.md) for the details, including what a
+web server needs to do to run updates.
 
-```ini
-[HAL]
-HALFILE = <your existing files>.hal
-HALFILE = znc-pendant.hal
-```
+### 4. Set up the machine's config
 
-The file:
+Follow [Machine setup](docs/machine-setup.md) to add the pendant to your
+machine's `.ini`. An update never edits your machine's files; it does replace
+the pendant's own HAL file, which is part of the release.
 
-- starts the host program and waits for it (`loadusr -Wn`);
-- loads a realtime `watchdog` on the component's `heartbeat`, which turns off
-  `axis.L.jog-enable` within 0.1 s if the host program stalls or dies;
-- smooths the wheel with a realtime `ilowpass` per axis (`znc-lp-x/y/z`), then
-  links `jog-counts` and `jog-scale` for X, Y and Z, and sets velocity mode.
-  Raise the filters' `gain` (0.02) for a crisper wheel, lower it for smoother.
-
-Check for clashes before starting LinuxCNC. Each HAL pin can be linked only
-once, so LinuxCNC refuses to start with a "pin already linked" or "already
-loaded" error if:
-
-- another file (an MPG, a gamepad file such as `xbox.hal`) already links
-  `axis.L.jog-counts`, `jog-scale`, `jog-enable` or `jog-vel-mode`; or
-- the config already loads `watchdog`.
-
-Search with `grep -n "jog-\|watchdog" ~/linuxcnc/configs/<machine>/*.hal` and
-merge or remove the clashing lines.
-
-### 5. Show LinuxCNC's messages on the pendant (optional)
-
-To see errors (such as a probe that found nothing) and Measure results on the
-pendant, have Axis pass its messages on. In the `.ini`'s `[DISPLAY]` section:
-
-```ini
-[DISPLAY]
-USER_COMMAND_FILE = ~/znc-pendant/host/axis/znc_axisrc.py
-```
-
-Axis still shows every message as before; it also sends a copy to the host on
-127.0.0.1 port 47661. If you already have a `USER_COMMAND_FILE` or
-`~/.axisrc`, add the file's contents to the end of yours instead (Axis reads
-only one, and the `.ini` setting wins).
-
-### 6. Try it
+### 5. Try it
 
 1. Start LinuxCNC. The pendant can be plugged in before or after, and unplugged
    and plugged back in at any time; the host reconnects within about a second.
@@ -172,11 +161,9 @@ interpreter is idle:
 | Probe | The PrintNC's probe routine for the page and target: `probe_corner`, `probe_corner_in`, `probe_x`, `probe_y`, `probe_z`, `probe_boss`, `probe_hole`, `probe_web`, `probe_slot`, `probe_angle`, `probe_calibrate` or `probe_runout` (see [protocol](docs/spec/protocol.md#requests)) |
 | Clear rotation | `G10 L2 P0 R0` |
 
-Override any of them on the `loadusr` line with `--command ACTION=MDI`, for
-example `--command "SAFE_Z=G53 G0 Z-5"`. Action names are `ZERO_AXIS`,
-`ZERO_ALL`, `GOTO_XY0`, `SAFE_Z`, `LOAD_PROBE` and `CLEAR_ROTATION`; the probe
-calls are fixed. `SAFE_Z` must be a `G53` move with a Z value: that height is
-also what Go X0 Y0 checks.
+Safe Z must stay a `G53` move with a Z value: that height is also what Go X0 Y0
+checks. The host's `--command ACTION=MDI` option overrides a command (the probe
+calls are fixed) when you run it by hand; the release's HAL file does not use it.
 
 Probing needs your config's probe routines on its `SUBROUTINE_PATH`.
 
@@ -189,6 +176,21 @@ A value left at 0 uses your `.ini`'s `[PROBE]` section (`ALONG`, `DEPTH`,
 exits with an error if it cannot open the INI, which stops LinuxCNC starting.
 
 ## Host development
+
+To run the host on the LinuxCNC PC from a git clone instead of a release:
+
+```sh
+git clone https://github.com/dancollins/znc-pendant.git ~/znc-pendant
+sudo ln -sf ~/znc-pendant/host/bin/znc-pendant /usr/local/bin/znc-pendant
+```
+
+The host needs `host/`, `protocol/` and the git history (so not a shallow
+clone), because it works out the protocol version from git. After a `git pull`,
+flash firmware built from the same commit. Releases never touch the clone; to
+return to them, repeat the `ln` command in step 3 of the install and run
+`~/.local/share/znc-pendant/current/update.py` to flash the matching firmware.
+
+From the workspace folder:
 
 ```sh
 pip install -r znc-pendant/scripts/requirements-host.txt
@@ -234,4 +236,5 @@ znc-pendant/scripts/lint.sh
 ## Documentation
 
 - [docs/decisions.md](docs/decisions.md): decisions agreed by the project owner
+- [docs/machine-setup.md](docs/machine-setup.md): setting up a machine's HAL and INI files
 - [docs/spec/](docs/spec/README.md): how it works

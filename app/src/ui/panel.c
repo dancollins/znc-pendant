@@ -1,5 +1,7 @@
 #include "panel.h"
 
+#include <stdio.h>
+
 #include "fonts/font_sans_14.h"
 #include "fonts/font_sans_16.h"
 #include "fonts/font_sans_20.h"
@@ -12,11 +14,13 @@
 #define BTN_H 56
 #define INNER_W (UI_BODY_W - 2 * PAD)
 #define STEP_COUNT 2
+#define UPDATE_LEN 96
 #define STEP_W ((UI_BODY_W - UI_GAP) / STEP_COUNT)
 
 enum panel_kind
 {
     PANEL_NONE,
+    PANEL_UPDATE,
     PANEL_POWER,
     PANEL_NOT_HOMED,
     PANEL_HOMING,
@@ -108,6 +112,9 @@ static bool powered_off(enum machine_state state)
 
 static enum panel_kind kind_for(const struct machine_msg* m)
 {
+    if (m->mismatch) {
+        return PANEL_UPDATE;
+    }
     if (!m->link || m->state == MACHINE_OFFLINE) {
         return PANEL_NONE;
     }
@@ -142,11 +149,58 @@ static const char* paused_detail(const struct machine_msg* m)
     return "Resume when ready";
 }
 
+static void format_protocol(uint16_t protocol, char* out, size_t len)
+{
+    if (protocol == 0) {
+        snprintf(out, len, "unknown");
+    } else {
+        snprintf(out, len, "%u", protocol);
+    }
+}
+
+static const char* update_advice(uint16_t host)
+{
+    const uint16_t ours = PROTOCOL_VERSION;
+
+    if (ours == 0 && host == 0) {
+        return "Neither version is known";
+    }
+    if (ours == 0) {
+        return "The pendant's version is unknown";
+    }
+    if (host == 0) {
+        return "The host's version is unknown";
+    }
+    return ours < host ? "The pendant is older" : "The host is older";
+}
+
+static void show_update(uint16_t host_protocol)
+{
+    char ours[8];
+    char host[8];
+    char text[UPDATE_LEN];
+
+    format_protocol(PROTOCOL_VERSION, ours, sizeof(ours));
+    format_protocol(host_protocol, host, sizeof(host));
+    snprintf(
+        text,
+        sizeof(text),
+        "Pendant protocol: %s\nHost protocol: %s\n\n%s",
+        ours,
+        host,
+        update_advice(host_protocol));
+    lv_label_set_text(panel.title, "UPDATE NEEDED");
+    lv_label_set_text(panel.detail, text);
+    lv_obj_set_hidden(panel.button, true);
+}
+
 static void show_steps(enum panel_kind kind)
 {
     const int current = kind == PANEL_POWER ? 0 : 1;
 
-    lv_obj_set_hidden(panel.steps, kind == PANEL_PAUSED || kind == PANEL_NONE);
+    lv_obj_set_hidden(
+        panel.steps,
+        kind == PANEL_PAUSED || kind == PANEL_UPDATE || kind == PANEL_NONE);
     for (int i = 0; i < STEP_COUNT; i++) {
         const bool now = i == current;
         const bool done = i < current;
@@ -167,6 +221,9 @@ bool panel_update(const struct ui_view* v, bool shown_on_page)
     lv_obj_set_hidden(panel.box, kind == PANEL_NONE);
     show_steps(kind);
     switch (kind) {
+        case PANEL_UPDATE:
+            show_update(m->host_protocol);
+            break;
         case PANEL_POWER:
             lv_label_set_text(
                 panel.title,

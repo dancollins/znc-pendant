@@ -1,4 +1,4 @@
-loadusr -Wn znc-pendant znc-pendant --port /dev/ttyUSB0 --name znc-pendant
+loadusr -Wn znc-pendant znc-pendant --port [ZNC_PENDANT]PORT --name znc-pendant
 
 loadrt watchdog num_inputs=1
 addf watchdog.process servo-thread

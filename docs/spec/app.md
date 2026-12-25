@@ -19,13 +19,14 @@ UI thread publishes them, a slow redraw delays a jog by up to one UI loop.
 ## Structure
 
 `src/` has one folder per concern. `main.c` starts input, the UI and comms, and
-then runs the UI loop.
+then runs the UI loop. `fw_id.c` holds the version block
+([image.md](image.md)).
 
 | Folder | Role |
 |--------|------|
 | `bus/` | zbus channels and their message types, plus shared types (axes, machine states, actions, step sizes). Knows nothing about who publishes or observes. |
 | `input/` | Dead-man, MPG and touch input (`input.c`); raw XPT2046 sampler (`touch_raw.c`). |
-| `comms/` | Comms thread (`comms.c`), frame format (`wire.c`, [protocol](protocol.md)), link UART (`link_uart.c`) and the simulated host (`host_sim.c`). |
+| `comms/` | Comms thread (`comms.c`), framing (`wire.c`; layouts are generated from the [protocol](protocol.md) definition), link UART (`link_uart.c`) and the simulated host (`host_sim.c`). |
 | `ui/` | UI loop and page switching (`ui.c`), top bar with messages, strip (file name or mini DRO), theme, widgets and text formatting. |
 | `ui/pages/` | Jog, Probe, Zero and Setup pages. |
 | `ui/symbols/` | One file per drawn symbol: battery, axis stripe, probe key arrows, the 3D probe view, and the line, arrow and dot helpers they draw with. |
@@ -37,7 +38,7 @@ then runs the UI loop.
 |---------|---------|--------------|---------|
 | `controls_chan` | dead-man, Jog page shown, axis, step, running detent count | UI | comms, every period |
 | `request_chan` | id, action and its axis, target and mode | UI, on a button press | comms, every period |
-| `machine_chan` | link up, machine state, positions, request ack and result, program details | comms | UI (listener) |
+| `machine_chan` | link up, a host with another protocol version, machine state, positions, request ack and result, program details | comms | UI (listener) |
 | `power_chan` | battery percentage, or none | nothing yet; the screenshot run | UI (listener) |
 
 Each channel holds only its latest message, like the protocol frames: comms
@@ -82,7 +83,9 @@ the boot banner and the UART console so the port carries only frames. Without
 it, comms exchanges state with `host_sim.c` in-process.
 
 When the link goes down, comms publishes the machine state as OFFLINE, which the
-top bar shows.
+top bar shows. While it is down and a host with another protocol version is
+talking, comms publishes that too (`mismatch`, `host_protocol`), and the UI shows
+the `UPDATE NEEDED` panel.
 
 ## Input
 

@@ -1,6 +1,6 @@
 #include "bus.h"
 
-const int32_t jog_step_um[JOG_STEP_COUNT] = {10, 100, 1000};
+const int32_t jog_step_um[JOG_STEP_COUNT] = JOG_STEPS_UM;
 
 ZBUS_CHAN_DEFINE(
     controls_chan,

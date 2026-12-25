@@ -1,5 +1,7 @@
 from znc_pendant_host.transport import Transport
 
+PROTOCOL = 7
+
 
 class Clock:
     def __init__(self) -> None:

@@ -7,7 +7,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 from .commands import lift_height
 from .machine import Machine, Message, ProbeSettings, SpindleSettings, Status, fill_ini
-from .protocol import MessageKind, Result, SpindleDir, State
+from .protocol import PROBE_TOOL, MessageKind, Result, SpindleDir, State
 
 log = logging.getLogger("znc_pendant.sim")
 
@@ -24,7 +24,6 @@ HOME_S = 1.5
 PROBE_S = 1.5
 MDI_S = 0.3
 POWER_S = 0.5
-PROBE_TOOL = 99
 SIM_SPINDLE = SpindleSettings(
     min_rpm=6000, max_rpm=24000, default_rpm=6000, min_override=50, max_override=200
 )

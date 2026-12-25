@@ -35,6 +35,11 @@ one large button that needs the dead-man like any command:
 - **NOT HOMED**, `Hold the button to home`, and a blue Home all button.
 - **HOMING**, no button.
 
+**UPDATE NEEDED** (amber) while a host with another protocol version is talking
+([protocol.md](protocol.md)). It takes the place of the other panels, as the link
+is down: both protocol numbers, or `unknown`, and which side is older. It has no
+button and keeps the tabs, so Settings can still be opened.
+
 **PAUSED** while LinuxCNC is paused (an `M0`, such as the M6 tool change)
 covers only the page body and leaves the tabs: the host's prompt (`Load tool
 N` in a tool change), else the current line text, else `Resume when ready`,
@@ -155,10 +160,10 @@ the host's override limits. Below: CCW, Off and CW, the running direction
 outlined green. During a program they show `PROGRAM RUNNING`, and CW and CCW
 show `PROBE LOADED` with T99 in the spindle; neither sends anything.
 
-**Settings** (from the grid). Read-only rows: link, units, firmware. The dead-man is
+**Settings** (from the grid). Read-only rows: link, units, firmware, protocol. The dead-man is
 not repeated here; the top bar shows it. Firmware is the short git hash the
 build came from, with `+` when it had uncommitted changes; the build
-regenerates it every time.
+regenerates it every time. Protocol is the protocol version, or `unknown`.
 
 ## Colours
 

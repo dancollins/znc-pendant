@@ -2,7 +2,7 @@ FROM docker.io/library/debian:trixie
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        linuxcnc-uspace linuxcnc-uspace-dev python3-serial procps \
+        linuxcnc-uspace linuxcnc-uspace-dev python3-serial procps git \
     && rm -rf /var/lib/apt/lists/*
 
 RUN useradd -m -u 1000 cnc

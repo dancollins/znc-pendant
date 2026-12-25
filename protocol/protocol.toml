@@ -1,0 +1,241 @@
+about = """
+The pendant to host protocol. The firmware and the host are both generated from this file, so
+change the protocol here and nowhere else, and that includes what a value means or its unit.
+The protocol version is the number of commits to this file, so commit a change before testing it
+on a real link. Two sides with different versions, or an unknown one, do not talk."""
+
+[link]
+baud = 921600
+pendant_period_ms = 10
+host_period_ms = 20
+version_period_ms = 1000
+timeout_ms = 100
+crc_seed = 0xFFFF
+framing = """
+COBS(payload, CRC) then a 0x00 byte. The CRC is CRC-16/CCITT-FALSE (polynomial 0x1021, initial
+value crc_seed) over the payload. Every number is little-endian. timeout_ms without a valid frame
+of the same protocol version is a lost link."""
+header = """
+Every payload starts with type (u8) and protocol (u16), the sender's protocol version, 0 when
+unknown. This header is frozen: it never changes, so that any two versions can tell each other
+apart. A frame with another version, or 0 on either side, is never read past its header."""
+
+[constants]
+PAGE_SIZE = { value = 32, doc = "Bytes of slow page in each host frame" }
+PARAM_COUNT = { value = 4, doc = "Parameters sent with a request" }
+MESSAGE_PARTS = { value = 3, doc = "Slow pages that make up one message" }
+MESSAGE_CHUNK = { value = 30, doc = "Bytes of message text in each part" }
+VERSION_TEXT = { value = 16, doc = "Bytes of git version. Frozen with the version frame" }
+MAX_ENCODED = { value = 128, doc = "Longest encoded frame, without the 0x00, either side accepts" }
+PROBE_ZERO = { value = 0x80, doc = "Added to a probe target in arg: Zero, Rotate or Run" }
+PROBE_TOOL = { value = 99, doc = "Tool number of the touch probe" }
+
+[jog]
+steps_um = [10, 100, 1000]
+doc = "Distance per detent for each step index. The pendant offers 1 and 2."
+
+[enums.axis]
+values = [["X", 0, ""], ["Y", 1, ""], ["Z", 2, ""]]
+
+[enums.machine_state]
+values = [
+  ["OFFLINE", 0, "No LinuxCNC, or on the pendant no link"],
+  ["IDLE", 1, ""],
+  ["JOG", 2, "Moving with no program or MDI"],
+  ["RUN", 3, "Running a program"],
+  ["HOLD", 4, "Paused"],
+  ["PROBE", 5, ""],
+  ["ALARM", 6, "Unused"],
+  ["MDI", 7, ""],
+  ["HOMING", 8, ""],
+  ["ESTOP", 9, ""],
+  ["OFF", 10, "Out of E-stop, machine off"],
+]
+
+[enums.action]
+values = [
+  ["NONE", 0, ""],
+  ["ZERO_AXIS", 1, "arg is the axis"],
+  ["ZERO_ALL", 2, ""],
+  ["GOTO_XY0", 3, "Go to work X0 Y0 at the current Z; rejected below the safe height"],
+  ["SAFE_Z", 4, "Raise Z to the safe height"],
+  ["LOAD_PROBE", 5, ""],
+  ["PROBE", 6, "arg is the probe target, plus PROBE_ZERO; without it the routine only measures"],
+  ["HOME_ALL", 7, ""],
+  ["RESUME", 8, ""],
+  ["POWER_ON", 9, "Reset the E-stop and switch the machine on"],
+  ["POWER_OFF", 10, "Switch the machine off"],
+  ["SPINDLE", 11, "arg is the spindle_dir, at spindle_rpm"],
+  ["CLEAR_ROTATION", 12, "Clear the work offset's XY rotation"],
+]
+
+[enums.result]
+values = [
+  ["PENDING", 0, ""],
+  ["DONE", 1, ""],
+  ["REJECTED", 2, "Not run"],
+  ["FAILED", 3, "Started but did not finish"],
+]
+
+[enums.spindle_dir]
+values = [["OFF", 0, ""], ["CW", 1, ""], ["CCW", 2, ""]]
+
+[enums.message_kind]
+values = [["INFO", 0, ""], ["ERROR", 1, ""]]
+
+[enums.probe_target]
+values = [
+  ["BACK_LEFT", 0, "Outside corner"],
+  ["BACK", 1, "Outside face"],
+  ["BACK_RIGHT", 2, "Outside corner"],
+  ["LEFT", 3, "Outside face"],
+  ["TOP", 4, ""],
+  ["RIGHT", 5, "Outside face"],
+  ["FRONT_LEFT", 6, "Outside corner"],
+  ["FRONT", 7, "Outside face"],
+  ["FRONT_RIGHT", 8, "Outside corner"],
+  ["IN_BACK_LEFT", 9, "Inside corner"],
+  ["IN_BACK", 10, "Inside face"],
+  ["IN_BACK_RIGHT", 11, "Inside corner"],
+  ["IN_LEFT", 12, "Inside face"],
+  ["IN_FLOOR", 13, ""],
+  ["IN_RIGHT", 14, "Inside face"],
+  ["IN_FRONT_LEFT", 15, "Inside corner"],
+  ["IN_FRONT", 16, "Inside face"],
+  ["IN_FRONT_RIGHT", 17, "Inside corner"],
+  ["BOSS", 18, ""],
+  ["HOLE", 19, ""],
+  ["WEB_X", 20, "Web, along X"],
+  ["WEB_Y", 21, "Web, along Y"],
+  ["SLOT_X", 22, "Slot, along X"],
+  ["SLOT_Y", 23, "Slot, along Y"],
+  ["ANGLE_FRONT", 24, ""],
+  ["ANGLE_LEFT", 25, ""],
+  ["ANGLE_BACK", 26, ""],
+  ["ANGLE_RIGHT", 27, ""],
+  ["CALIBRATE", 28, ""],
+  ["RUNOUT", 29, ""],
+]
+
+[probe_params]
+doc = "What params hold for each target, in order. Lengths in um; 0 is the INI or routine default."
+corners = ["along", "depth"]
+faces = ["step out", "depth"]
+top_and_floor = []
+boss_and_hole = ["size X", "size Y", "depth"]
+web_and_slot = ["width", "depth"]
+angle = ["step out", "depth", "spacing (signed)", "points"]
+calibrate = ["pin diameter", "depth", "touches"]
+runout = ["pin diameter", "angles", "depth", "touches"]
+
+[enums.page]
+values = [
+  ["FILE", 0, "Text: program file name"],
+  ["LINE_TEXT", 1, "Text: current line"],
+  ["WORK_OFFSET", 2, "Text: active work offset, for example G54"],
+  ["PROBE", 3, "pages.probe"],
+  ["PROMPT", 4, "Text: pause prompt, for example Load tool 1; empty unless paused"],
+  ["MESSAGE_0", 5, "pages.message, first part"],
+  ["MESSAGE_1", 6, "pages.message, second part"],
+  ["MESSAGE_2", 7, "pages.message, third part"],
+  ["SPINDLE", 8, "pages.spindle"],
+]
+
+[flags.pendant]
+bits = [
+  ["DEADMAN", 0, "Dead-man held"],
+  ["JOG_PAGE", 1, "Jog page shown"],
+  ["SPINDLE_EDIT", 2, "Spindle speed being edited"],
+]
+
+[flags.machine]
+bits = [
+  ["HOMED", 0, "Every joint is homed"],
+  ["SPINDLE_CW", 1, "Spindle turning CW"],
+  ["SPINDLE_CCW", 2, "Spindle turning CCW"],
+  ["AT_SAFE_Z", 3, "Homed, with Z at the safe height or above"],
+]
+
+[frames]
+types = """
+0x11 and 0x21 were the frames before versions were checked. Never reuse them: those frames have no
+header, so their contents would be taken for a version."""
+
+[frames.version]
+type = 0x12
+from = "pendant"
+doc = """
+The pendant's firmware version, every version_period_ms, straight after a pendant frame. Frozen
+like the header: the type, this layout and VERSION_TEXT never change, so that a host can always
+say which firmware is on a pendant it cannot otherwise talk to. Read whatever its protocol."""
+fields = [
+  ["version", "char[VERSION_TEXT]", "Git hash, with + for uncommitted changes, or unknown"],
+]
+
+[frames.pendant]
+type = 0x13
+from = "pendant"
+doc = "The pendant's whole live state, every pendant_period_ms."
+fields = [
+  ["seq", "u8", "Rolling frame counter"],
+  ["flags", "u8", "flags.pendant"],
+  ["axis", "u8", "Selected axis"],
+  ["step", "u8", "Selected index into jog.steps_um"],
+  ["jog_count", "s32", "Running total of wheel detents, wrapping"],
+  ["action_id", "u16", "Id of the latest request, repeated until acknowledged; 0 for none"],
+  ["action", "u8", "enums.action"],
+  ["arg", "u8", "Argument of the action"],
+  ["spindle_rpm", "u16", "Speed on the Spindle page, RPM"],
+  ["spindle_override", "u16", "Override on the Spindle page, percent"],
+  ["params", "s32[PARAM_COUNT]", "probe_params, read only with a probe request"],
+]
+
+[frames.host]
+type = 0x23
+from = "host"
+doc = "The machine's whole live state, every host_period_ms, with one slow page in rotation."
+fields = [
+  ["seq", "u8", "Rolling frame counter"],
+  ["state", "u8", "enums.machine_state"],
+  ["pos_um", "s32[3]", "X, Y, Z work position, um"],
+  ["action_ack", "u16", "Last action_id acted on"],
+  ["action_result", "u8", "enums.result of that request"],
+  ["line", "u32", "Current program line"],
+  ["lines", "u32", "Program line count"],
+  ["feed_override", "u16", "Percent"],
+  ["spindle_override", "u16", "Percent"],
+  ["spindle_rpm", "u16", "Spindle speed, RPM"],
+  ["feed", "u16", "Feed rate, mm/min"],
+  ["tool", "u16", "Tool in the spindle"],
+  ["run_time", "u32", "Elapsed program time, s"],
+  ["limits", "u8", "Axis at a soft limit: bit 2n at min, bit 2n+1 at max, for axis n"],
+  ["flags", "u8", "flags.machine"],
+  ["page", "u8", "enums.page held by page_data"],
+  ["page_data", "u8[PAGE_SIZE]", "The slow page; unused bytes are 0"],
+]
+
+[pages.probe]
+fields = [
+  ["along_cmm", "u16", "0.01 mm; 0 when not set, for each length here"],
+  ["depth_cmm", "u16", "0.01 mm"],
+  ["step_out_cmm", "u16", "0.01 mm"],
+  ["max_seek_cmm", "u16", "0.01 mm"],
+  ["cal_touches", "u8", "Calibration touches"],
+  ["rotation_mdeg", "s32", "XY rotation of the work offset, 0.001 degree"],
+]
+
+[pages.message]
+fields = [
+  ["id", "u8", "1 to 255, a new one for each message; 0 for no message"],
+  ["kind", "u8", "enums.message_kind"],
+  ["text", "char[MESSAGE_CHUNK]", "This part of the text"],
+]
+
+[pages.spindle]
+fields = [
+  ["min_rpm", "u16", ""],
+  ["max_rpm", "u16", ""],
+  ["default_rpm", "u16", ""],
+  ["min_override", "u16", "Percent"],
+  ["max_override", "u16", "Percent"],
+]

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import logging
-import struct
 import time
 from typing import Callable, Dict, Optional
 
 from .commands import DEFAULT_COMMANDS, render
+from .definition import UNKNOWN_PROTOCOL
 from .machine import Machine, Message, ProbeSettings, Status
 from .protocol import (
     HOST_PERIOD_S,
@@ -13,19 +13,25 @@ from .protocol import (
     MESSAGE_CHUNK,
     MESSAGE_MAX,
     PAGE_COUNT,
+    PAGES,
     STEPS_MM,
     Action,
     HostFrame,
     MessageKind,
+    OtherProtocol,
     Page,
     PendantFrame,
     Result,
     SpindleDir,
     StreamDecoder,
+    VersionFrame,
+    clamp_u16,
     frame,
     jog_delta,
+    protocols_match,
     wrap_s32,
 )
+from .status_file import StatusFile
 from .transport import Transport
 
 log = logging.getLogger("znc_pendant")
@@ -42,14 +48,20 @@ class Component:
         self,
         transport: Transport,
         machine: Machine,
+        protocol: int,
         clock: Callable[[], float] = time.monotonic,
         commands: Optional[Dict[Action, str]] = None,
+        status: Optional[StatusFile] = None,
     ) -> None:
         self._transport = transport
         self._machine = machine
         self._clock = clock
         self._commands = commands or dict(DEFAULT_COMMANDS)
-        self._decoder = StreamDecoder()
+        self._protocol = protocol
+        self._status = status
+        self._decoder = StreamDecoder(protocol)
+        self._heard: Optional[float] = None
+        self._refused: Optional[int] = None
         self._last_rx: Optional[float] = None
         self._next_tx: Optional[float] = None
         self._pendant: Optional[PendantFrame] = None
@@ -71,6 +83,8 @@ class Component:
         self.frames_out = 0
         self.frames_skipped = 0
         self.link_ok = False
+        self.pendant_version: Optional[str] = None
+        self.pendant_protocol: Optional[int] = None
 
     @property
     def counts(self) -> int:
@@ -82,7 +96,7 @@ class Component:
 
     def step(self) -> None:
         now = self._clock()
-        newest = self._receive()
+        newest = self._receive(now)
         if newest is not None:
             self._last_rx = now
             if not self.link_ok:
@@ -111,6 +125,8 @@ class Component:
             self._post(message, now)
         if self._message is not None and now - self._message_at > MESSAGE_TTL_S:
             self._message = None
+        if self._status is not None:
+            self._status.update(self.link_ok, self.pendant_version, self.pendant_protocol)
 
         if self._next_tx is None or now >= self._next_tx - EPSILON_S:
             self._next_tx = next_deadline(self._next_tx, now, HOST_PERIOD_S)
@@ -139,13 +155,35 @@ class Component:
         self._message_at = now
         self._message_id = self._message_id % 0xFF + 1
 
-    def _receive(self) -> Optional[PendantFrame]:
+    def _receive(self, now: float) -> Optional[PendantFrame]:
         newest = None
         for decoded in self._decoder.feed(self._transport.read_available()):
             if isinstance(decoded, PendantFrame):
                 newest = decoded
                 self.frames_in += 1
+                self._hear(self._protocol, now)
+            elif isinstance(decoded, OtherProtocol) and decoded.from_pendant:
+                self._hear(decoded.protocol, now)
+            elif isinstance(decoded, VersionFrame):
+                self._hear(decoded.protocol, now)
+                if decoded.version != self.pendant_version:
+                    self.pendant_version = decoded.version
+                    log.info("pendant firmware %s", decoded.version)
+        if self._heard is not None and now - self._heard >= LINK_TIMEOUT_S:
+            self._heard = None
+            self._refused = None
+            self.pendant_version = None
+            self.pendant_protocol = None
         return newest
+
+    def _hear(self, protocol: int, now: float) -> None:
+        self._heard = now
+        self.pendant_protocol = protocol
+        if protocols_match(self._protocol, protocol):
+            self._refused = None
+        elif protocol != self._refused:
+            self._refused = protocol
+            log.error("%s", mismatch_text(self._protocol, protocol))
 
     def _update_jog(self, newest: Optional[PendantFrame]) -> None:
         p = self._pendant
@@ -265,7 +303,7 @@ class Component:
             page=self._page,
             page_data=self._page_bytes(status),
         )
-        if self._transport.write_if_free(frame(out.pack())):
+        if self._transport.write_if_free(frame(out.pack(self._protocol))):
             self.frames_out += 1
             self._seq = (self._seq + 1) & 0xFF
             self._page = (self._page + 1) % PAGE_COUNT
@@ -278,12 +316,24 @@ class Component:
         return page_bytes(status, self._page)
 
 
+def mismatch_text(host: int, pendant: int) -> str:
+    text = (
+        f"not talking to the pendant: its protocol is {pendant or 'unknown'}, "
+        f"the host's is {host or 'unknown'}; "
+    )
+    if host == UNKNOWN_PROTOCOL:
+        return text + "install a host with a known version"
+    if pendant == UNKNOWN_PROTOCOL or pendant < host:
+        return text + "update the pendant"
+    return text + "update the host"
+
+
 def message_bytes(message_id: int, message: Optional[Message], part: int) -> bytes:
     if message is None:
         return b""
     text = message.text.encode("utf-8", "replace")[:MESSAGE_MAX]
     chunk = text[part * MESSAGE_CHUNK : (part + 1) * MESSAGE_CHUNK]
-    return bytes((message_id, message.kind)) + chunk
+    return PAGES["message"].pack(id=message_id, kind=int(message.kind), text=chunk)
 
 
 def page_text(status: Status, page: int) -> str:
@@ -301,17 +351,23 @@ def page_text(status: Status, page: int) -> str:
 def page_bytes(status: Status, page: int) -> bytes:
     if page == Page.PROBE:
         p = status.probe
-        values = (p.along_mm, p.depth_mm, p.step_out_mm, p.max_seek_mm)
-        return struct.pack(
-            "<4HBi",
-            *(to_cmm(v) for v in values),
-            max(0, min(0xFF, int(p.cal_touches))),
-            int(round(status.rotation_deg * 1000)),
+        return PAGES["probe"].pack(
+            along_cmm=to_cmm(p.along_mm),
+            depth_cmm=to_cmm(p.depth_mm),
+            step_out_cmm=to_cmm(p.step_out_mm),
+            max_seek_cmm=to_cmm(p.max_seek_mm),
+            cal_touches=max(0, min(0xFF, int(p.cal_touches))),
+            rotation_mdeg=int(round(status.rotation_deg * 1000)),
         )
     if page == Page.SPINDLE:
         sp = status.spindle
-        values = (sp.min_rpm, sp.max_rpm, sp.default_rpm, sp.min_override, sp.max_override)
-        return struct.pack("<5H", *(max(0, min(0xFFFF, int(v))) for v in values))
+        return PAGES["spindle"].pack(
+            min_rpm=clamp_u16(sp.min_rpm),
+            max_rpm=clamp_u16(sp.max_rpm),
+            default_rpm=clamp_u16(sp.default_rpm),
+            min_override=clamp_u16(sp.min_override),
+            max_override=clamp_u16(sp.max_override),
+        )
     return page_text(status, page).encode("utf-8", "replace")
 
 

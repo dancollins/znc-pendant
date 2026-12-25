@@ -1,15 +1,62 @@
 # Protocol
 
-Built: firmware `src/comms/`; host
-component in `host/`. Agreed points are decisions 26 to 29 in
-[decisions.md](../decisions.md); field layouts, periods and rates below are
-implementation choices.
+Built: firmware `src/comms/`; host component in `host/`. Agreed points are
+decisions 26 to 29 in [decisions.md](../decisions.md).
+
+## Definition
+
+[`protocol/protocol.toml`](../../protocol/protocol.toml) is the only place
+where protocol details live: link rate and timings, constants, enums, flags, jog
+steps, and every frame and page layout, each field with its type and meaning.
+This document explains behaviour and does not repeat the tables.
+
+- Firmware: `scripts/gen_protocol.py` turns it into `protocol_def.h` on every
+  build (enums, structs, and little-endian `protocol_put_*` / `protocol_get_*`
+  functions).
+- Host: `definition.py` loads it at start-up and `protocol.py` builds its enums
+  and layouts from it, so an installed host needs the `protocol/` folder next to
+  `host/`.
+
+## Protocol version
+
+The protocol version is the number of commits that touched
+`protocol/protocol.toml`, so committing a change to that file is what bumps it.
+Changes anywhere else don't. Any change to the file counts, even to a
+description. A behaviour change that leaves the layout alone needs an edit to the
+file too, or old and new will still connect.
+
+The version is 0, meaning unknown, when it can't be worked out: no git, a
+shallow clone, a branch that does not start at the repository's first commit, or
+an uncommitted change to the file. The firmware build then prints a warning, and
+the host logs an error with the reason. A release has no git history, so
+`release.json` at the root (`version` and `protocol`) is used instead when it
+exists; an invalid one also gives unknown.
+
+Two branches can reach the same count with different contents, so only versions
+from the main branch are safe to compare.
+
+### Mismatch
+
+Every frame starts with the same 3 bytes: type (u8) and the sender's protocol
+version (u16). A frame is used only if its version equals the receiver's and
+neither is 0; 0 does not match 0. Otherwise nothing after those 3 bytes is read,
+whatever the frame's length, so the link stays down and there is no jogging and
+no requests, in either direction.
+
+- The pendant shows `UPDATE NEEDED` with both numbers and which side is older
+  (see [ui.md](ui.md)).
+- The host logs one error per change, saying which side to update, and carries
+  on running so that LinuxCNC still starts.
+
+Frames from before protocol versions (types 0x11 and 0x21) have no version, so
+those types are never reused. Old firmware or an old host just looks offline.
 
 ## Link
 
 - UART0 through the CH340 USB-serial chip. The host sees `/dev/ttyUSB*` (Linux
   `ch341` driver).
-- 921600 baud, 8N1, no flow control.
+- 8N1, no flow control, at `link.baud`. The board overlay sets the UART's rate;
+  the build fails if the two differ.
 - The CH340 has bulk USB endpoints only; there is no isochronous option.
   Real-time behaviour comes from the protocol instead (below).
 - The board's DTR/RTS lines drive the ESP32 reset and boot pins through the
@@ -27,7 +74,7 @@ implementation choices.
 - The receiver drains everything available and uses only the newest valid
   frame.
 - Counters are running totals, never deltas, so skipped frames lose nothing.
-- Either side treats about 100 ms without a valid frame as link lost.
+- Either side treats `link.timeout_ms` without a valid frame as link lost.
 
 ## Framing
 
@@ -35,64 +82,24 @@ Each frame is `COBS(payload || CRC-16)` followed by a `0x00` delimiter. The
 CRC is CRC-16/CCITT-FALSE (polynomial 0x1021, initial value 0xFFFF; Zephyr
 `crc16_itu_t(0xFFFF, ...)`), stored little-endian. Bytes
 that do not decode to a frame with a valid CRC and a known type and length are
-discarded. This also skips the ESP32 boot ROM output after a reset.
+discarded, apart from the mismatch above. No encoded frame may be longer than
+`MAX_ENCODED`, in any version. This also skips the ESP32 boot ROM output after a reset.
 
 The pendant sends nothing but frames on UART0. Console and log output go to
 UART0 only in a debug build.
 
 ## Pendant to host
 
-Every 10 ms, from the comms thread. Little-endian, 33 bytes.
-
-| Field | Type | Meaning |
-|-------|------|---------|
-| type | u8 | Frame type |
-| seq | u8 | Rolling frame counter |
-| flags | u8 | Bit 0 dead-man held; bit 1 Jog page shown; bit 2 spindle speed being edited |
-| axis | u8 | Selected axis |
-| step | u8 | Selected step index |
-| jog_count | s32 | Running total of MPG detents, wrapping |
-| action_id | u16 | Id of the latest one-off request; 0 for none |
-| action | u8 | Request type (zero axis, zero all, go X0 Y0, safe Z, load probe, probe, home all, resume, power on, power off, spindle, clear rotation) |
-| arg | u8 | Request argument (axis, probe target and mode, or spindle direction) |
-| spindle_rpm | u16 | Speed on the Spindle page, RPM |
-| spindle_override | u16 | Spindle override on the Spindle page, percent |
-| params | 4 x s32 | Probe parameters for the latest request, below |
+The `pendant` frame, every 10 ms, from the comms thread.
 
 The UART is interrupt driven. The pendant holds one frame slot: if the previous
 frame has not yet been moved into the 128-byte hardware FIFO, the new frame is
 skipped. Received bytes go into a 512-byte ring buffer; each comms pass decodes
 everything available and uses the newest valid host frame.
 
-Field values: `axis` 0-2 is X, Y, Z. `step` 0-2 is 0.01, 0.1, 1 mm (the pendant
-offers 0.1 and 1). `action`: 1 zero axis (`arg` = axis), 2 zero all, 3 go X0 Y0,
-4 safe Z, 5 load probe, 6 probe (`arg` = target, plus 0x80 for Zero, Rotate
-or Run; without it the routine only measures), 7 home all, 8 resume,
-9 power on, 10 power off, 11 spindle (`arg` 0 off, 1 CW, 2 CCW, at
-`spindle_rpm`), 12 clear rotation. Machine `state`: 0 offline, 1 idle, 2 jog, 3 run, 4 hold,
-5 probe, 6 alarm (unused), 7 MDI, 8 homing, 9 E-stop, 10 off (out of E-stop,
-machine off). `action_result`: 0 pending, 1 done, 2 rejected, 3 failed.
-
-Probe targets: 0-8 outside the stock and 9-17 inside a pocket, each row-major
-from back-left (back-left, back, back-right, left, top or floor, right,
-front-left, front, front-right); 18 boss, 19 hole, 20 web along X, 21 web
-along Y, 22 slot along X, 23 slot along Y; 24-27 angle on the front, left,
-back or right face; 28 calibrate; 29 runout. A target of 30 or more is
-rejected.
-
-`params` carry the Probe setup values with the request. Lengths are in µm;
-0 means the INI or routine default.
-
-| Targets | p0 | p1 | p2 | p3 |
-|---------|----|----|----|----|
-| Corners | along | depth | | |
-| Faces | step out | depth | | |
-| Top, floor | | | | |
-| Boss, hole | size X | size Y | depth | |
-| Web, slot | width | depth | | |
-| Angle | step out | depth | spacing (signed) | points |
-| Calibrate | pin diameter | depth | touches | |
-| Runout | pin diameter | angles | depth | touches |
+A probe target the host does not know is rejected. `params` carry the Probe
+setup values with the request; what each one means per target is in the
+definition's `probe_params`.
 
 ### One-off requests
 
@@ -115,45 +122,32 @@ the dead-man flag is set in the same frame; otherwise it acknowledges with
 `rejected`. Ids start from a random value at boot and never use 0, so a
 restarted pendant does not repeat ids the host has already handled.
 
+### Version
+
+The `version` frame carries the firmware's git hash: 7 digits, with `+` for
+uncommitted changes, or `unknown`. It is sent once a second, straight after a
+normal frame in the same send, so it never delays one. It does not count as a
+frame for the link timeout. Its layout and type never change, so a host can
+always read it, even from firmware with another protocol version.
+
+The host keeps `Component.pendant_version` and `Component.pendant_protocol`,
+also while the versions don't match, and clears both when no frame of any kind
+has arrived for the link timeout. The version can take a second to appear.
+
+The firmware image carries the same details in its version block, described in
+[image.md](image.md).
+
 ## Host to pendant
 
-Every 20 ms. Little-endian, 75 bytes.
-
-| Field | Type | Meaning |
-|-------|------|---------|
-| type | u8 | Frame type |
-| seq | u8 | Rolling frame counter |
-| state | u8 | Machine state (idle, jog, running, paused, MDI, probing, homing, E-stop, off, offline) |
-| pos | 3 x s32 | X, Y, Z position in µm |
-| action_ack | u16 | Last `action_id` acted on |
-| action_result | u8 | Result of that request |
-| line | u32 | Current program line |
-| lines | u32 | Program line count |
-| feed_override | u16 | Percent |
-| spindle_override | u16 | Percent |
-| spindle_rpm | u16 | Spindle speed |
-| feed | u16 | Feed rate, mm/min |
-| tool | u16 | Tool number |
-| run_time | u32 | Elapsed program time, s |
-| limits | u8 | Axis at a soft limit: bit 2n at min, bit 2n+1 at max, for X, Y, Z |
-| machine | u8 | Bit 0 every joint is homed; bit 1 spindle turning CW; bit 2 spindle turning CCW; bit 3 homed with Z at the safe height or above |
-| page | u8 | Index of the slow page below |
-| page_data | 32 x u8 | Slow page contents |
+The `host` frame, every 20 ms.
 
 ### Slow pages
 
 Longer, rarely changing data rotates through `page_data`, one page per frame,
 so the frame size stays fixed. A full refresh takes a few frames.
 
-| Page | Contents |
-|------|----------|
-| 0 | Program file name (text) |
-| 1 | Current line text |
-| 2 | Active work offset, for example `G54` |
-| 3 | Probe settings: four u16 in hundredths of a mm (along, depth, step-out, max seek), u8 calibration touches, s32 XY rotation in thousandths of a degree |
-| 4 | Pause prompt (text), for example `Load tool 1`; empty unless paused |
-| 5, 6, 7 | Message: id (u8), kind (u8: 0 info, 1 error), then 30 bytes of text each, 90 in all |
-| 8 | Spindle limits: five u16 (min RPM, max RPM, default RPM, min override %, max override %) |
+The pages are listed under `enums.page`, with the layouts of the ones that are
+not plain text under `pages`. The prompt page is empty unless paused.
 
 A message is shown once the pendant has all three parts with the same id, and
 stays until it is tapped away. Id 0 means no message. The host gives each new
@@ -204,7 +198,9 @@ as `-- mm`. The rotation is `rotation_xy` from the status, read every loop.
 
 | Module | Role |
 |--------|------|
-| `protocol.py` | Framing and frame layouts. No LinuxCNC imports. |
+| `definition.py` | Loads `protocol/protocol.toml` and works out the software and protocol versions. |
+| `protocol.py` | Framing, and frames built from the definition. No LinuxCNC imports. |
+| `status_file.py` | Status file for other programs, below. |
 | `component.py` | The loop: newest-frame decoding, link timeout, jog counts, request handling, host frames on 20 ms deadlines. |
 | `transport.py` | Serial port that never queues: writes are skipped while more than 64 bytes are waiting. Reopens the port after an unplug. |
 | `machine.py` | Interface the component drives. |
@@ -212,6 +208,22 @@ as `-- mm`. The rotation is `rotation_xy` from the status, read every loop.
 | `sim_backend.py` | Simulated machine for testing without LinuxCNC, using the PrintNC's INI values: per-axis top speed and acceleration, soft limits, and probe distances. MDI moves beyond the soft limits fail. |
 | `commands.py` | MDI text for each request; override with `--command ACTION=TEXT`. |
 | `emulator.py` | Python pendant used by the tests. |
+
+### Status file
+
+The component writes `$XDG_RUNTIME_DIR/znc-pendant.json` whenever its contents
+change, by renaming a finished file into place, so a reader never sees half of
+one. It is removed on a clean exit; after a kill or a crash a stale file can
+remain. Without `XDG_RUNTIME_DIR` no file is written. A failed write is logged
+and otherwise ignored.
+
+| Key | Meaning |
+|-----|---------|
+| `host_version` | The host's git hash, or null if unknown |
+| `host_protocol` | The host's protocol version, or null if unknown |
+| `link` | true while the link is up |
+| `pendant_version` | The pendant's git hash, or null if not heard |
+| `pendant_protocol` | The pendant's protocol version, or null if unknown or not heard |
 
 ### Unplugging
 

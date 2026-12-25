@@ -36,3 +36,14 @@ and no OTA slots. This avoids importing MCUboot.
 Zephyr SDK 1.0.1 (`xtensa-espressif_esp32_zephyr-elf`). Python packages come
 from `west packages pip --install`, which includes `esptool` from
 `hal_espressif`.
+
+## Generated files
+
+Every build regenerates two headers in `build/generated/`, rewriting them only
+when they change: `git_version.h` (the short git hash) and `protocol_def.h`, from
+`protocol/protocol.toml` by `scripts/gen_protocol.py`. A build with an
+uncommitted `protocol.toml` works but prints a warning: its protocol version is
+unknown, so it will not connect to any host (see [protocol.md](protocol.md)).
+
+After linking, `scripts/image.py` checks the version block and writes
+`build/zephyr/znc-pendant.bin` (see [image.md](image.md)).

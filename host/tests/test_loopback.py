@@ -11,6 +11,8 @@ from znc_pendant_host.protocol import Action, Result
 from znc_pendant_host.sim_backend import SimMachine
 from znc_pendant_host.transport import SerialTransport, Transport
 
+from .fakes import PROTOCOL
+
 
 class FdTransport(Transport):
     def __init__(self, fd: int) -> None:
@@ -38,8 +40,8 @@ def test_pty_loopback():
     tty.setraw(slave)
     host = SerialTransport(os.ttyname(slave))
     machine = SimMachine(homed=True)
-    comp = Component(host, machine)
-    pendant = PendantEmulator(FdTransport(master), first_action_id=777)
+    comp = Component(host, machine, PROTOCOL)
+    pendant = PendantEmulator(FdTransport(master), PROTOCOL, first_action_id=777)
     pendant.state.deadman = True
     try:
         end = time.monotonic() + 0.3
@@ -95,14 +97,14 @@ def drive(comp, pendant, seconds):
 def test_starts_unplugged_and_survives_replugging(tmp_path):
     path = tmp_path / "pendant"
     host = SerialTransport(str(path), retry_s=0.05)
-    comp = Component(host, SimMachine(homed=True))
+    comp = Component(host, SimMachine(homed=True), PROTOCOL)
     try:
         assert drive(comp, None, 0.2) < 0.05
         assert not host.is_open
         for _ in range(3):
             master, slave = raw_pty()
             path.symlink_to(os.ttyname(slave))
-            pendant = PendantEmulator(FdTransport(master))
+            pendant = PendantEmulator(FdTransport(master), PROTOCOL)
             assert drive(comp, pendant, 0.4) < 0.05
             assert comp.link_ok
             path.unlink()

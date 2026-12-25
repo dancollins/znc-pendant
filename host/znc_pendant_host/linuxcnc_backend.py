@@ -11,7 +11,7 @@ from typing import Dict, List, Optional
 
 from .commands import lift_height
 from .machine import Machine, Message, ProbeSettings, SpindleSettings, Status, fill_ini
-from .protocol import MessageKind, Result, SpindleDir, State, wrap_s32
+from .protocol import PROBE_TOOL, MessageKind, Result, SpindleDir, State, wrap_s32
 
 DEFAULT_ALONG_MM = 5.0
 LIMIT_EPS_MM = 0.001
@@ -34,7 +34,6 @@ MESSAGE_BYTES = 4096
 TOOL_CHANGE = re.compile(r"\bM0*6\b", re.IGNORECASE)
 POWER_RESETS = 3
 POWER_WAIT_S = 1.5
-PROBE_TOOL = 99
 ESTOP_STUCK = (
     "Power on failed: still in E-stop. Check the E-stop is out and the contactor is on."
 )

@@ -1,5 +1,5 @@
-#include <git_version.h>
 
+#include "fw_id.h"
 #include "pages.h"
 #include "ui/fonts/font_sans_16.h"
 #include "ui/theme.h"
@@ -10,6 +10,7 @@ enum settings_row
     ROW_LINK,
     ROW_UNITS,
     ROW_FIRMWARE,
+    ROW_PROTOCOL,
     ROW_COUNT,
 };
 
@@ -19,6 +20,7 @@ static const char* const titles[ROW_COUNT] = {
     "Link",
     "Units",
     "Firmware",
+    "Protocol",
 };
 
 static lv_obj_t* values[ROW_COUNT];
@@ -40,7 +42,12 @@ lv_obj_t* settings_page_create(lv_obj_t* parent)
     }
 
     lv_label_set_text(values[ROW_UNITS], "mm");
-    lv_label_set_text(values[ROW_FIRMWARE], APP_GIT_VERSION);
+    lv_label_set_text(values[ROW_FIRMWARE], fw_git_version());
+    if (PROTOCOL_VERSION == 0) {
+        lv_label_set_text(values[ROW_PROTOCOL], "unknown");
+    } else {
+        lv_label_set_text_fmt(values[ROW_PROTOCOL], "%u", PROTOCOL_VERSION);
+    }
     return parent;
 }
 

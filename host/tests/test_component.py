@@ -13,13 +13,15 @@ from znc_pendant_host.protocol import (
     Result,
     SpindleDir,
     State,
+    VersionFrame,
+    frame,
     wrap_s32,
 )
 from znc_pendant_host.linuxcnc_backend import parse_message, tool_prompt, z_reached
 from znc_pendant_host.machine import Message, fill_ini
 from znc_pendant_host.sim_backend import PROBE_ERROR, SimMachine
 
-from .fakes import Clock, link
+from .fakes import PROTOCOL, Clock, link
 
 
 @pytest.fixture
@@ -27,8 +29,8 @@ def rig():
     clock = Clock()
     host_end, pendant_end = link()
     machine = SimMachine(clock=clock, homed=True)
-    comp = Component(host_end, machine, clock=clock)
-    pendant = PendantEmulator(pendant_end, first_action_id=40000)
+    comp = Component(host_end, machine, PROTOCOL, clock=clock)
+    pendant = PendantEmulator(pendant_end, PROTOCOL, first_action_id=40000)
     return clock, comp, pendant, machine, host_end, pendant_end
 
 
@@ -163,6 +165,27 @@ def test_action_rejected_without_deadman(rig):
     assert machine.mdi_log == []
     assert pendant.host.action_ack == rid
     assert pendant.host.action_result == Result.REJECTED
+
+
+def test_pendant_version_is_known_while_linked(rig):
+    comp, pendant_end = rig[1], rig[5]
+    run(rig, 0.1)
+    assert comp.pendant_version is None
+    pendant_end.write_if_free(frame(VersionFrame("49185c5", PROTOCOL).pack()))
+    run(rig, 0.1)
+    assert comp.pendant_version == "49185c5"
+    pendant_end.drop = True
+    run(rig, 0.3)
+    assert comp.link_ok is False
+    assert comp.pendant_version is None
+
+
+def test_version_alone_does_not_bring_the_link_up(rig):
+    clock, comp, pendant_end = rig[0], rig[1], rig[5]
+    pendant_end.write_if_free(frame(VersionFrame("49185c5", PROTOCOL).pack()))
+    comp.step()
+    clock.advance(0.005)
+    assert comp.link_ok is False
 
 
 def test_goto_blocked_until_z_is_safe(rig):
@@ -607,8 +630,8 @@ def test_power_on_from_estop_then_commands_work():
     clock = Clock()
     host_end, pendant_end = link()
     machine = SimMachine(clock=clock, homed=True, powered=False)
-    rig_ = (clock, Component(host_end, machine, clock=clock), PendantEmulator(pendant_end))
-    pendant = rig_[2]
+    pendant = PendantEmulator(pendant_end, PROTOCOL)
+    rig_ = (clock, Component(host_end, machine, PROTOCOL, clock=clock), pendant)
     pendant.state.deadman = True
     run(rig_, 0.1)
     assert pendant.host.state == State.ESTOP

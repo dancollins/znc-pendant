@@ -6,7 +6,6 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/smf.h>
-#include <zephyr/sys/byteorder.h>
 
 #include "bus/bus.h"
 
@@ -62,6 +61,18 @@ static struct
 } sim;
 
 static const struct smf_state sim_states[];
+
+static uint16_t sim_protocol = PROTOCOL_VERSION;
+
+static bool deadman(const struct pendant_state* p)
+{
+    return (p->flags & WIRE_PENDANT_DEADMAN) != 0;
+}
+
+void host_sim_set_protocol(uint16_t protocol)
+{
+    sim_protocol = protocol;
+}
 
 static void start(const struct pendant_state* p)
 {
@@ -246,7 +257,7 @@ static void probe(uint8_t target, bool zero)
 static void run_spindle(const struct pendant_state* p)
 {
     if (p->arg > SPINDLE_CCW ||
-        (p->arg != SPINDLE_OFF && sim.tool == PROBE_TOOL)) {
+        (p->arg != SPINDLE_OFF && sim.tool == WIRE_PROBE_TOOL)) {
         sim.result = RESULT_REJECTED;
         return;
     }
@@ -333,7 +344,7 @@ static void run_action(const struct pendant_state* p)
             break;
         case ACTION_LOAD_PROBE:
             LOG_INF("load probe: M6 T99");
-            sim.tool = PROBE_TOOL;
+            sim.tool = WIRE_PROBE_TOOL;
             sim.paused = true;
             sim.paused_id = p->action_id;
             sim.result = RESULT_PENDING;
@@ -371,7 +382,8 @@ static void run_action(const struct pendant_state* p)
 
 static void edit_spindle(const struct pendant_state* p)
 {
-    const bool live = p->deadman && p->spindle_edit && sim.powered;
+    const bool editing = (p->flags & WIRE_PENDANT_SPINDLE_EDIT) != 0;
+    const bool live = deadman(p) && editing && sim.powered;
 
     if (live && p->spindle_rpm != sim.last_rpm &&
         sim.spindle_dir != SPINDLE_OFF) {
@@ -393,8 +405,9 @@ static void handle(const struct pendant_state* p)
     edit_spindle(p);
 
     sim.last_count = p->jog_count;
-    if (delta != 0 && sim.homed && p->deadman && p->jog_page &&
-        p->axis < AXIS_COUNT && p->step < JOG_STEP_COUNT) {
+    if (delta != 0 && sim.homed && deadman(p) &&
+        (p->flags & WIRE_PENDANT_JOG_PAGE) != 0 && p->axis < AXIS_COUNT &&
+        p->step < JOG_STEP_COUNT) {
         sim.machine_um[p->axis] += delta * jog_step_um[p->step];
         busy(MACHINE_JOG, JOG_HOLD_MS);
     }
@@ -403,7 +416,7 @@ static void handle(const struct pendant_state* p)
         return;
     }
     sim.handled_id = p->action_id;
-    if (!p->deadman) {
+    if (!deadman(p)) {
         LOG_INF("request %u rejected: dead-man released", p->action_id);
         sim.result = RESULT_REJECTED;
         return;
@@ -411,7 +424,7 @@ static void handle(const struct pendant_state* p)
     run_action(p);
 }
 
-void host_sim_exchange(const struct pendant_state* p, struct host_state* h)
+uint16_t host_sim_exchange(const struct pendant_state* p, struct host_state* h)
 {
     if (!sim.started) {
         start(p);
@@ -434,14 +447,14 @@ void host_sim_exchange(const struct pendant_state* p, struct host_state* h)
         h->state = MACHINE_ESTOP;
     }
     if (sim.spindle_dir == SPINDLE_CW) {
-        h->flags |= WIRE_SPINDLE_CW;
+        h->flags |= WIRE_MACHINE_SPINDLE_CW;
     } else if (sim.spindle_dir == SPINDLE_CCW) {
-        h->flags |= WIRE_SPINDLE_CCW;
+        h->flags |= WIRE_MACHINE_SPINDLE_CCW;
     }
     if (sim.homed && sim.reported != MACHINE_HOMING) {
         h->flags |= WIRE_MACHINE_HOMED;
         if (sim.machine_um[AXIS_Z] >= SAFE_Z_UM) {
-            h->flags |= WIRE_AT_SAFE_Z;
+            h->flags |= WIRE_MACHINE_AT_SAFE_Z;
         }
     }
     for (int i = 0; i < AXIS_COUNT; i++) {
@@ -452,30 +465,43 @@ void host_sim_exchange(const struct pendant_state* p, struct host_state* h)
     } else if (sim.page == WIRE_PAGE_WORK_OFFSET) {
         memcpy(h->page_data, "G54", 3);
     } else if (sim.page == WIRE_PAGE_PROBE) {
-        sys_put_le16(500, &h->page_data[0]);
-        sys_put_le16(300, &h->page_data[2]);
-        sys_put_le16(200, &h->page_data[4]);
-        sys_put_le16(1000, &h->page_data[6]);
-        h->page_data[8] = 3;
-        sys_put_le32((uint32_t)sim.rotation_mdeg, &h->page_data[9]);
+        const struct probe_settings probe_page = {
+            .along_cmm = 500,
+            .depth_cmm = 300,
+            .step_out_cmm = 200,
+            .max_seek_cmm = 1000,
+            .cal_touches = 3,
+            .rotation_mdeg = sim.rotation_mdeg,
+        };
+
+        protocol_put_probe(h->page_data, &probe_page);
     } else if (sim.page == WIRE_PAGE_PROMPT && sim.paused) {
         snprintf((char*)h->page_data, WIRE_PAGE_SIZE, "Load tool %u", sim.tool);
     } else if (sim.page == WIRE_PAGE_SPINDLE) {
-        sys_put_le16(SIM_MIN_RPM, &h->page_data[0]);
-        sys_put_le16(SIM_MAX_RPM, &h->page_data[2]);
-        sys_put_le16(SIM_MIN_RPM, &h->page_data[4]);
-        sys_put_le16(SIM_MIN_OVERRIDE, &h->page_data[6]);
-        sys_put_le16(SIM_MAX_OVERRIDE, &h->page_data[8]);
+        const struct spindle_settings spindle = {
+            .min_rpm = SIM_MIN_RPM,
+            .max_rpm = SIM_MAX_RPM,
+            .default_rpm = SIM_MIN_RPM,
+            .min_override = SIM_MIN_OVERRIDE,
+            .max_override = SIM_MAX_OVERRIDE,
+        };
+
+        protocol_put_spindle(h->page_data, &spindle);
     } else if (
         sim.page >= WIRE_PAGE_MESSAGE_0 && sim.page <= WIRE_PAGE_MESSAGE_2) {
         const unsigned int part = sim.page - WIRE_PAGE_MESSAGE_0;
 
-        h->page_data[0] = sim.message.id;
-        h->page_data[1] = (uint8_t)sim.message.kind;
+        struct message_page message = {
+            .id = sim.message.id,
+            .kind = (uint8_t)sim.message.kind,
+        };
+
         memcpy(
-            &h->page_data[WIRE_MESSAGE_HEADER],
+            message.text,
             &sim.message.text[part * WIRE_MESSAGE_CHUNK],
-            WIRE_MESSAGE_CHUNK);
+            sizeof(message.text));
+        protocol_put_message(h->page_data, &message);
     }
     sim.page = (sim.page + 1) % WIRE_PAGE_COUNT;
+    return sim_protocol;
 }

@@ -4,7 +4,14 @@ import re
 from typing import Dict, Optional, Sequence
 
 from .machine import ProbeSettings
-from .protocol import PARAM_COUNT, PROBE_ZERO_FLAG, Action, SpindleDir
+from .protocol import (
+    PARAM_COUNT,
+    PROBE_TOOL,
+    PROBE_ZERO_FLAG,
+    Action,
+    ProbeTarget,
+    SpindleDir,
+)
 
 AXES = "XYZ"
 LIFT = re.compile(r"\bG53(?![\d.]).*?Z\s*([-+]?(?:\d+\.?\d*|\.\d+))", re.IGNORECASE)
@@ -14,7 +21,7 @@ DEFAULT_COMMANDS: Dict[Action, str] = {
     Action.ZERO_ALL: "G10 L20 P0 X0 Y0 Z0",
     Action.GOTO_XY0: "G0 X0 Y0",
     Action.SAFE_Z: "G53 G0 Z0",
-    Action.LOAD_PROBE: "M6 T99",
+    Action.LOAD_PROBE: f"M6 T{PROBE_TOOL}",
     Action.CLEAR_ROTATION: "G10 L2 P0 R0",
 }
 
@@ -33,18 +40,27 @@ SPINDLE_NAMES = {
 PROBE_MEASURE = 0
 PROBE_ZERO = 1
 
-GRID = 9
-CENTRE = 4
-INSIDE = 9
-BOSS, HOLE, WEB_X, WEB_Y, SLOT_X, SLOT_Y = range(18, 24)
-ANGLE_FRONT, ANGLE_LEFT, ANGLE_BACK, ANGLE_RIGHT = range(24, 28)
-CALIBRATE = 28
-RUNOUT = 29
-TARGET_COUNT = 30
+INSIDE = ProbeTarget.IN_BACK_LEFT
+GRID = int(INSIDE)
+BOSS, HOLE = ProbeTarget.BOSS, ProbeTarget.HOLE
+WEB_X, WEB_Y = ProbeTarget.WEB_X, ProbeTarget.WEB_Y
+SLOT_X, SLOT_Y = ProbeTarget.SLOT_X, ProbeTarget.SLOT_Y
+ANGLE_FRONT, ANGLE_RIGHT = ProbeTarget.ANGLE_FRONT, ProbeTarget.ANGLE_RIGHT
+CALIBRATE = ProbeTarget.CALIBRATE
+TARGET_COUNT = len(ProbeTarget)
 
-PROBE_CORNERS = {6: 0, 0: 1, 2: 2, 8: 3}
-PROBE_FACES = {3: ("x", -1), 5: ("x", 1), 1: ("y", 1), 7: ("y", -1)}
-PROBE_TOP = CENTRE
+PROBE_CORNERS = {
+    ProbeTarget.FRONT_LEFT: 0,
+    ProbeTarget.BACK_LEFT: 1,
+    ProbeTarget.BACK_RIGHT: 2,
+    ProbeTarget.FRONT_RIGHT: 3,
+}
+PROBE_FACES = {
+    ProbeTarget.LEFT: ("x", -1),
+    ProbeTarget.RIGHT: ("x", 1),
+    ProbeTarget.BACK: ("y", 1),
+    ProbeTarget.FRONT: ("y", -1),
+}
 ANGLE_POINTS = range(2, 21)
 RUNOUT_ANGLES = range(2, 37)
 
@@ -55,7 +71,7 @@ def lift_height(text: str) -> Optional[float]:
 
 
 def probe_arg(target: int, mode: int) -> int:
-    return (target & 0x7F) | (PROBE_ZERO_FLAG if mode == PROBE_ZERO else 0)
+    return (target & ~PROBE_ZERO_FLAG) | (PROBE_ZERO_FLAG if mode == PROBE_ZERO else 0)
 
 
 def mm(value: float) -> str:

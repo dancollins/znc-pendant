@@ -4,19 +4,17 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/smf.h>
-#include <zephyr/sys/byteorder.h>
 
 #include "bus/bus.h"
+#include "fw_id.h"
 #include "host_sim.h"
 #include "link.h"
 #include "wire.h"
 
 LOG_MODULE_REGISTER(comms, LOG_LEVEL_INF);
 
-#define COMMS_PERIOD_MS 10
 #define COMMS_STACK_SIZE 4096
 #define COMMS_PRIORITY 5
-#define LINK_TIMEOUT_MS 100
 #define PUB_TIMEOUT K_MSEC(5)
 #define RX_CHUNK 64
 
@@ -33,6 +31,10 @@ static struct
     bool got;
     int64_t now;
     int64_t last_rx;
+    int64_t next_version;
+    int64_t last_other;
+    bool other;
+    uint16_t other_protocol;
     struct host_state host;
     struct machine_msg machine;
     struct wire_decoder decoder;
@@ -63,6 +65,22 @@ static uint8_t request_arg(const struct request_msg* r)
     }
 }
 
+static uint8_t pendant_flags(const struct controls_msg* c)
+{
+    uint8_t flags = 0;
+
+    if (c->deadman) {
+        flags |= WIRE_PENDANT_DEADMAN;
+    }
+    if (c->jog_page) {
+        flags |= WIRE_PENDANT_JOG_PAGE;
+    }
+    if (c->spindle_edit) {
+        flags |= WIRE_PENDANT_SPINDLE_EDIT;
+    }
+    return flags;
+}
+
 static void build_state(struct pendant_state* p)
 {
     struct controls_msg c;
@@ -73,12 +91,10 @@ static void build_state(struct pendant_state* p)
 
     *p = (struct pendant_state){
         .seq = comms.seq++,
-        .deadman = c.deadman,
-        .jog_page = c.jog_page,
+        .flags = pendant_flags(&c),
         .axis = (uint8_t)c.axis,
         .step = c.step,
         .jog_count = c.jog_count,
-        .spindle_edit = c.spindle_edit,
         .spindle_rpm = c.spindle_rpm,
         .spindle_override = c.spindle_override,
     };
@@ -91,23 +107,52 @@ static void build_state(struct pendant_state* p)
     }
 }
 
+static size_t add_version(uint8_t* out, size_t cap)
+{
+    if (comms.now < comms.next_version) {
+        return 0;
+    }
+    comms.next_version = comms.now + WIRE_VERSION_PERIOD_MS;
+    return wire_encode_version(fw_git_version(), out, cap);
+}
+
+static void heard_other(uint16_t protocol)
+{
+    comms.other = true;
+    comms.other_protocol = protocol;
+    comms.last_other = comms.now;
+}
+
 static bool exchange(const struct pendant_state* p, struct host_state* h)
 {
     if (!IS_ENABLED(CONFIG_APP_LINK_UART)) {
-        host_sim_exchange(p, h);
+        const uint16_t protocol = host_sim_exchange(p, h);
+
+        if (protocol != PROTOCOL_VERSION) {
+            heard_other(protocol);
+            return false;
+        }
         return true;
     }
 
-    uint8_t frame[WIRE_PENDANT_FRAME_MAX];
+    uint8_t frame[WIRE_PENDANT_SEND_MAX];
     uint8_t rx[RX_CHUNK];
-    const size_t len = wire_encode_pendant(p, frame, sizeof(frame));
+    size_t len = wire_encode_pendant(p, frame, sizeof(frame));
     bool got = false;
     size_t n;
 
+    len += add_version(&frame[len], sizeof(frame) - len);
     link_send(frame, len);
     while ((n = link_read(rx, sizeof(rx))) > 0) {
         for (size_t i = 0; i < n; i++) {
-            got |= wire_decode_host(&comms.decoder, rx[i], h);
+            const enum wire_result result =
+                wire_decode_host(&comms.decoder, rx[i], h);
+
+            if (result == WIRE_HOST_FRAME) {
+                got = true;
+            } else if (result == WIRE_OTHER_PROTOCOL) {
+                heard_other(comms.decoder.protocol);
+            }
         }
     }
     return got;
@@ -122,24 +167,21 @@ static void copy_page(char* dst, const uint8_t* src)
 static void apply_message_part(const struct host_state* h)
 {
     const unsigned int part = h->page - WIRE_PAGE_MESSAGE_0;
-    const uint8_t id = h->page_data[0];
     struct machine_message* in = &comms.incoming;
+    struct message_page page;
 
-    if (id == 0) {
+    protocol_get_message(h->page_data, &page);
+    if (page.id == 0) {
         return;
     }
-    if (id != in->id) {
+    if (page.id != in->id) {
         *in = (struct machine_message){
-            .id = id,
-            .kind =
-                h->page_data[1] == MESSAGE_ERROR ? MESSAGE_ERROR : MESSAGE_INFO,
+            .id = page.id,
+            .kind = page.kind == MESSAGE_ERROR ? MESSAGE_ERROR : MESSAGE_INFO,
         };
         comms.incoming_parts = 0;
     }
-    memcpy(
-        &in->text[part * WIRE_MESSAGE_CHUNK],
-        &h->page_data[WIRE_MESSAGE_HEADER],
-        WIRE_MESSAGE_CHUNK);
+    memcpy(&in->text[part * WIRE_MESSAGE_CHUNK], page.text, sizeof(page.text));
     comms.incoming_parts |= BIT(part);
     if (comms.incoming_parts == BIT_MASK(WIRE_MESSAGE_PARTS)) {
         in->text[BUS_MESSAGE_LEN - 1] = '\0';
@@ -147,13 +189,13 @@ static void apply_message_part(const struct host_state* h)
     }
 }
 
-BUILD_ASSERT(WIRE_MESSAGE_PARTS* WIRE_MESSAGE_CHUNK < BUS_MESSAGE_LEN);
-
 static void apply_host(const struct host_state* h)
 {
     struct machine_msg* m = &comms.machine;
 
     m->link = true;
+    m->mismatch = false;
+    m->host_protocol = PROTOCOL_VERSION;
     m->state = MACHINE_OFFLINE;
     if (h->state < MACHINE_STATE_COUNT) {
         m->state = (enum machine_state)h->state;
@@ -171,11 +213,11 @@ static void apply_host(const struct host_state* h)
     m->run_time = h->run_time;
     m->limits = h->limits;
     m->homed = (h->flags & WIRE_MACHINE_HOMED) != 0;
-    m->at_safe_z = (h->flags & WIRE_AT_SAFE_Z) != 0;
+    m->at_safe_z = (h->flags & WIRE_MACHINE_AT_SAFE_Z) != 0;
     m->spindle_dir = SPINDLE_OFF;
-    if ((h->flags & WIRE_SPINDLE_CW) != 0) {
+    if ((h->flags & WIRE_MACHINE_SPINDLE_CW) != 0) {
         m->spindle_dir = SPINDLE_CW;
-    } else if ((h->flags & WIRE_SPINDLE_CCW) != 0) {
+    } else if ((h->flags & WIRE_MACHINE_SPINDLE_CCW) != 0) {
         m->spindle_dir = SPINDLE_CCW;
     }
     if (h->page == WIRE_PAGE_FILE) {
@@ -185,24 +227,11 @@ static void apply_host(const struct host_state* h)
     } else if (h->page == WIRE_PAGE_WORK_OFFSET) {
         copy_page(m->work_offset, h->page_data);
     } else if (h->page == WIRE_PAGE_PROBE) {
-        m->probe = (struct probe_settings){
-            .along_cmm = sys_get_le16(&h->page_data[0]),
-            .depth_cmm = sys_get_le16(&h->page_data[2]),
-            .step_out_cmm = sys_get_le16(&h->page_data[4]),
-            .max_seek_cmm = sys_get_le16(&h->page_data[6]),
-            .cal_touches = h->page_data[8],
-            .rotation_mdeg = (int32_t)sys_get_le32(&h->page_data[9]),
-        };
+        protocol_get_probe(h->page_data, &m->probe);
     } else if (h->page == WIRE_PAGE_PROMPT) {
         copy_page(m->prompt, h->page_data);
     } else if (h->page == WIRE_PAGE_SPINDLE) {
-        m->spindle = (struct spindle_settings){
-            .min_rpm = sys_get_le16(&h->page_data[0]),
-            .max_rpm = sys_get_le16(&h->page_data[2]),
-            .default_rpm = sys_get_le16(&h->page_data[4]),
-            .min_override = sys_get_le16(&h->page_data[6]),
-            .max_override = sys_get_le16(&h->page_data[8]),
-        };
+        protocol_get_spindle(h->page_data, &m->spindle);
     } else if (
         h->page >= WIRE_PAGE_MESSAGE_0 && h->page <= WIRE_PAGE_MESSAGE_2) {
         apply_message_part(h);
@@ -229,11 +258,33 @@ static void down_entry(void* obj)
     LOG_INF("link down");
 }
 
+static void check_other(void)
+{
+    struct machine_msg* m = &comms.machine;
+
+    comms.other = comms.other && comms.now - comms.last_other < WIRE_TIMEOUT_MS;
+    if (comms.other == m->mismatch &&
+        (!comms.other || comms.other_protocol == m->host_protocol)) {
+        return;
+    }
+    m->mismatch = comms.other;
+    m->host_protocol = comms.other ? comms.other_protocol : 0;
+    publish();
+    if (comms.other) {
+        LOG_WRN(
+            "host protocol %u, ours %u",
+            comms.other_protocol,
+            PROTOCOL_VERSION);
+    }
+}
+
 static enum smf_state_result down_run(void* obj)
 {
     ARG_UNUSED(obj);
     if (comms.got) {
         smf_set_state(SMF_CTX(&comms), &link_states[LINK_UP]);
+    } else {
+        check_other();
     }
     return SMF_EVENT_HANDLED;
 }
@@ -252,7 +303,7 @@ static enum smf_state_result up_run(void* obj)
     if (comms.got) {
         apply_host(&comms.host);
         publish();
-    } else if (comms.now - comms.last_rx >= LINK_TIMEOUT_MS) {
+    } else if (comms.now - comms.last_rx >= WIRE_TIMEOUT_MS) {
         smf_set_state(SMF_CTX(&comms), &link_states[LINK_DOWN]);
     }
     return SMF_EVENT_HANDLED;
@@ -289,7 +340,7 @@ static void comms_thread(void* p1, void* p2, void* p3)
     smf_set_initial(SMF_CTX(&comms), &link_states[LINK_DOWN]);
     while (true) {
         comms_step();
-        k_msleep(COMMS_PERIOD_MS);
+        k_msleep(WIRE_PENDANT_PERIOD_MS);
     }
 }
 

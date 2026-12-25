@@ -61,7 +61,7 @@ HOST = HostFrame(
     seq=200, state=State.RUN, pos_um=[123456, -20500, -2_000_000_000], action_ack=40009,
     action_result=Result.FAILED, line=70000, lines=1_200_000, feed_override=120,
     spindle_override=95, spindle_rpm=18000, feed=800, tool=99, run_time=360000, limits=0x21,
-    homed=True, at_safe_z=True, spindle_dir=SpindleDir.CCW, page=Page.PROBE,
+    homed=True, at_safe_z=True, spindle_wait=True, spindle_dir=SpindleDir.CCW, page=Page.PROBE,
     page_data=PAGES["probe"].pack(
         along_cmm=500, depth_cmm=300, step_out_cmm=200, max_seek_cmm=65535, cal_touches=3,
         rotation_mdeg=-1250,
@@ -86,7 +86,7 @@ def test_firmware_reads_what_the_host_sends(exe):
     lines = check(exe, frame(HOST.pack(PROTOCOL)))[2:]
     assert lines == [
         "host 200 3 123456 -20500 -2000000000 40009 3 70000 1200000 120 95 18000 800 99 360000 "
-        f"33 13 3 {HOST.page_data.hex()}",
+        f"33 29 3 {HOST.page_data.hex()}",
         "probe 500 300 200 65535 3 -1250",
         HOST.page_data.hex(),
         "bad 0",

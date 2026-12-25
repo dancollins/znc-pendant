@@ -130,8 +130,8 @@ the pendant's own HAL file, which is part of the release.
 2. Check the component is there: `halcmd show pin znc-pendant`.
 3. Take the machine out of E-stop, switch it on and home it. The wheel only
    jogs in manual (teleop) mode on a homed machine.
-4. Hold the dead-man (BOOT) button and turn the wheel. Nothing is sent without
-   it held, including button presses.
+4. Hold the dead-man (BOOT) button and turn the wheel. Only Hold and Stop
+   on the Program page work without it held.
 
 If the watchdog trips (the host was stopped or stalled), the wheel stays off
 until you switch the machine off and on again.
@@ -143,6 +143,13 @@ Until the machine is on and homed the pendant walks you through it: Power on
 machine on), then Home all. It shows a Resume button while LinuxCNC is paused,
 for example at your tool change's `M0`. Tapping the state at the top opens the
 machine sheet with Power off. The pendant has no E-stop; use the machine's.
+
+The Program page (from the grid tab) starts, holds, resumes and stops the loaded
+program. Start and Resume need the dead-man; Hold and Stop don't. Stop is not an
+E-stop.
+
+The screen turns off after 5 minutes without use while the machine is idle. Press
+the dead-man button to wake it.
 
 The Spindle page (from the grid tab) runs the spindle CW, CCW or off at the
 speed set with the wheel, within your `.ini`'s `[DISPLAY]MIN_SPINDLE_0_SPEED`

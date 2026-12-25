@@ -74,6 +74,7 @@ struct machine_msg
     uint8_t limits;
     bool homed;
     bool at_safe_z;
+    bool spindle_wait;
     char file[BUS_TEXT_LEN];
     char line_text[BUS_TEXT_LEN];
     char work_offset[BUS_TEXT_LEN];

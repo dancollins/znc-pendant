@@ -9,10 +9,26 @@
 static atomic_t deadman;
 static atomic_t wheel;
 static atomic_t wheel_held;
+static atomic_t mute;
 
 bool input_deadman_held(void)
 {
+    return input_button_down() && atomic_get(&mute) == 0;
+}
+
+bool input_button_down(void)
+{
     return atomic_get(&deadman) != 0;
+}
+
+bool input_active(void)
+{
+    return input_button_down() || atomic_get(&wheel) != 0;
+}
+
+void input_mute(bool muted)
+{
+    atomic_set(&mute, muted ? 1 : 0);
 }
 
 int32_t input_take_wheel(int32_t* held)
@@ -28,6 +44,9 @@ void input_set_deadman(bool held)
 
 void input_wheel(int32_t detents)
 {
+    if (atomic_get(&mute) != 0) {
+        return;
+    }
     if (atomic_get(&deadman) != 0) {
         atomic_add(&wheel_held, detents);
     }
@@ -75,6 +94,7 @@ static struct
     int32_t x;
     int32_t y;
     bool pressed;
+    bool ignore;
 } touch;
 
 static int32_t median(const int32_t* v, uint8_t n)
@@ -129,8 +149,15 @@ static void touch_read(lv_indev_t* indev, lv_indev_data_t* data)
 
     data->point.x = touch.x;
     data->point.y = touch.y;
-    data->state =
-        touch.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    if (atomic_get(&mute) != 0) {
+        touch.ignore = true;
+    } else if (!touch.pressed) {
+        touch.ignore = false;
+    }
+    data->state = LV_INDEV_STATE_RELEASED;
+    if (touch.pressed && !touch.ignore) {
+        data->state = LV_INDEV_STATE_PRESSED;
+    }
 
     k_spin_unlock(&touch.lock, key);
 }

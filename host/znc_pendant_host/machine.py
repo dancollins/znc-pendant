@@ -86,6 +86,7 @@ class Status:
     run_time: int = 0
     limits: int = 0
     homed: bool = False
+    spindle_wait: bool = False
     file: str = ""
     line_text: str = ""
     work_offset: str = ""
@@ -123,6 +124,18 @@ class Machine(ABC):
 
     @abstractmethod
     def resume(self, request_id: int) -> None:
+        ...
+
+    @abstractmethod
+    def start_program(self, request_id: int) -> None:
+        ...
+
+    @abstractmethod
+    def hold(self, request_id: int) -> None:
+        ...
+
+    @abstractmethod
+    def stop(self, request_id: int) -> None:
         ...
 
     @abstractmethod

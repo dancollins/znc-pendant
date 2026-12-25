@@ -4,9 +4,10 @@
 #include <lvgl.h>
 #include <stdbool.h>
 
+#include "ui.h"
 #include "ui_internal.h"
 
 void panel_create(lv_obj_t* parent);
-bool panel_update(const struct ui_view* v, bool shown_on_page);
+bool panel_update(const struct ui_view* v, enum ui_page page);
 
 #endif

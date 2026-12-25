@@ -11,6 +11,7 @@ machine's owner approves each edit.
 |---------|-------|-------------------------|
 | Serial port | `[ZNC_PENDANT]PORT` in the `.ini` | Depends on the USB adapter. The updater needs the same path in its own `--port`. |
 | Other jog inputs | The machine's other HAL files | Can clash with the pendant's pins |
+| Spindle at-speed input (optional) | `[SPINDLE_DRIVE]AT_SPEED` in the `.ini` | Depends on the machine's wiring |
 | Load order, probe and spindle limits | The `.ini` | Different on every machine |
 | Which host program runs | `/usr/local/bin/znc-pendant` | Can be a release or a git clone |
 
@@ -79,6 +80,21 @@ Axis still shows every message as before; it also sends a copy to the host on
 `~/.axisrc`, add the file's contents to the end of yours instead (Axis reads
 only one, and the `.ini` setting wins).
 
+## Show when a move waits for the spindle (optional)
+
+LinuxCNC holds the first feed move after M3 until the spindle is at speed. To have
+the pendant show `WAIT SPINDLE`, connect the signal that drives
+`spindle.0.at-speed` to a spare digital input as well, and name its number:
+
+```ini
+[SPINDLE_DRIVE]
+AT_SPEED = 4
+```
+
+for `motion.digital-in-04`. LinuxCNC only makes inputs 00 to 03 unless `num_dio`
+on its `motmod` line is higher, so input 04 needs `num_dio=5` or more. Without the
+setting the pendant shows no waits.
+
 ## Move from a git clone to releases
 
 Once, after installing the first release:
@@ -114,3 +130,4 @@ than the release you had. For a rollback, undo them.
 |------|----------------|
 | 2026-12-25 | First release (`49a344b`, a test build): [move from a git clone](#move-from-a-git-clone-to-releases). |
 | 2026-12-25 | The HAL file now comes from the release. Install the release **first**, then, before starting LinuxCNC, replace the `.ini`'s `HALFILE` line for the machine's own `znc-pendant.hal` with the two settings in [Load the HAL file](#load-the-hal-file), using the port from the old file. Loading both stops LinuxCNC starting. Rolling back to `49a344b` needs the old `HALFILE` line back, because that release's HAL file always uses `/dev/ttyUSB0`. |
+| 2026-12-25 | Optional: [show when a move waits for the spindle](#show-when-a-move-waits-for-the-spindle-optional). |

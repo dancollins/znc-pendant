@@ -55,6 +55,7 @@ Zephyr SMF runs every state machine:
 | Link | down, up (up while a host frame arrived in the last 100 ms) | `comms/comms.c` |
 | Page | Jog, Probe, Zero, Setup | `ui/ui.c` |
 | Top bar | state, message | `ui/top_bar.c` |
+| Sleep | awake, asleep, waking (until the button is released) | `ui/sleep.c` |
 | Simulated host | idle, busy | `comms/host_sim.c` |
 
 ## Commands and the dead-man
@@ -63,7 +64,8 @@ A button press calls `ui_send()`, which refuses it with `HOLD BUTTON` in the
 top bar if the dead-man is released, and otherwise publishes it on
 `request_chan` with a new id. A newer press replaces it. Comms puts the latest
 request in every frame until the host acknowledges its id. The host acts on it
-only if the dead-man flag is set in the same frame. A `rejected` or `failed`
+only if the dead-man flag is set in the same frame. Hold and Stop use
+`ui_send_any()`, which skips the dead-man check. A `rejected`, `busy` or `failed`
 result for the UI's latest request shows in the top bar.
 
 While the link is down `ui_send()` drops every press without a message, and the
@@ -103,6 +105,9 @@ only flag the jog as blocked, which the UI shows as `HOLD BUTTON` on the Jog
 page.
 Each UI loop takes the whole count and, if the Jog page is shown, adds it to
 the running count on `controls_chan`.
+
+While asleep `input_mute()` drops wheel and touch input and reports the dead-man as
+released. `CONFIG_APP_SLEEP_S` sets the time, 300 s.
 
 Touch does not use Zephyr's LVGL pointer glue
 (`CONFIG_LV_Z_POINTER_FROM_CHOSEN_TOUCH=n`). `input/input.c` takes the XPT2046 input

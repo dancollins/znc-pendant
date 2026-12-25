@@ -218,7 +218,10 @@ static void show_normal(void)
 
     battery_set(&bar.battery, v->battery_pct);
     set_badges(v->deadman, true);
-    if (v->deadman) {
+    if (v->machine.spindle_wait) {
+        set_background(v->deadman ? C_WARN : C_S1, !v->deadman);
+        set_text("WAIT SPINDLE", v->deadman ? C_BG : C_WARN);
+    } else if (v->deadman) {
         set_background(held_fill(v->machine.state), false);
         set_text(
             format_state_name(v->machine.state),

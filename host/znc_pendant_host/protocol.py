@@ -29,6 +29,7 @@ MACHINE_HOMED = DEFINITION.flags["machine"]["HOMED"]
 SPINDLE_CW_FLAG = DEFINITION.flags["machine"]["SPINDLE_CW"]
 SPINDLE_CCW_FLAG = DEFINITION.flags["machine"]["SPINDLE_CCW"]
 AT_SAFE_Z_FLAG = DEFINITION.flags["machine"]["AT_SAFE_Z"]
+SPINDLE_WAIT_FLAG = DEFINITION.flags["machine"]["SPINDLE_WAIT"]
 
 Action = IntEnum("Action", DEFINITION.enums["action"], module=__name__)
 SpindleDir = IntEnum("SpindleDir", DEFINITION.enums["spindle_dir"], module=__name__)
@@ -224,6 +225,7 @@ class HostFrame:
     limits: int = 0
     homed: bool = False
     at_safe_z: bool = False
+    spindle_wait: bool = False
     spindle_dir: SpindleDir = SpindleDir.OFF
     page: int = 0
     page_data: bytes = b""
@@ -233,6 +235,7 @@ class HostFrame:
         return (
             (MACHINE_HOMED if self.homed else 0)
             | (AT_SAFE_Z_FLAG if self.at_safe_z else 0)
+            | (SPINDLE_WAIT_FLAG if self.spindle_wait else 0)
             | spindle.get(self.spindle_dir, 0)
         )
 
@@ -270,6 +273,7 @@ class HostFrame:
             else Result.FAILED,
             homed=bool(flags & MACHINE_HOMED),
             at_safe_z=bool(flags & AT_SAFE_Z_FLAG),
+            spindle_wait=bool(flags & SPINDLE_WAIT_FLAG),
             spindle_dir=spindle_dir_from_flags(flags),
         )
 

@@ -231,9 +231,29 @@ void screenshots_run(void)
     input_set_deadman(false);
     shot("32-jog-safe-z");
 
+    ui_show_page(UI_PAGE_PROGRAM);
+    shot("33-program");
+
+    input_set_deadman(true);
+    send((struct request_msg){.action = ACTION_START});
+    k_msleep(100);
+    shot("34-spindle-wait-held");
+    input_set_deadman(false);
+    shot("35-spindle-wait");
+
+    k_msleep(2200);
+    shot("36-program-running");
+
+    ui_send_any(&(struct request_msg){.action = ACTION_HOLD});
+    k_msleep(100);
+    shot("37-program-held");
+
+    ui_send_any(&(struct request_msg){.action = ACTION_STOP});
+    k_msleep(100);
+    ui_show_page(UI_PAGE_JOG);
     host_sim_set_protocol(PROTOCOL_VERSION + 1);
     k_msleep(400);
-    shot("33-update-needed");
+    shot("38-update-needed");
 
     nsi_exit(0);
 }

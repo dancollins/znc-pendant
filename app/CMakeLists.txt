@@ -8,6 +8,7 @@ target_include_directories(app PRIVATE src)
 target_sources(app PRIVATE
   src/main.c
   src/fw_id.c
+  src/screen.c
   src/bus/bus.c
   src/comms/comms.c
   src/comms/host_sim.c
@@ -17,12 +18,14 @@ target_sources(app PRIVATE
   src/ui/panel.c
   src/ui/popup.c
   src/ui/sheet.c
+  src/ui/sleep.c
   src/ui/strip.c
   src/ui/top_bar.c
   src/ui/ui.c
   src/ui/widgets.c
   src/ui/pages/jog.c
   src/ui/pages/menu.c
+  src/ui/pages/program.c
   src/ui/pages/probe_op.c
   src/ui/pages/probe_grid.c
   src/ui/pages/probe_setup.c

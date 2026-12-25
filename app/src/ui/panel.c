@@ -213,10 +213,22 @@ static void show_steps(enum panel_kind kind)
     }
 }
 
-bool panel_update(const struct ui_view* v, bool shown_on_page)
+static bool shown_on(enum ui_page page, enum panel_kind kind)
+{
+    if (page == UI_PAGE_SETTINGS) {
+        return false;
+    }
+    return page != UI_PAGE_PROGRAM || kind != PANEL_PAUSED;
+}
+
+bool panel_update(const struct ui_view* v, enum ui_page page)
 {
     const struct machine_msg* m = &v->machine;
-    const enum panel_kind kind = shown_on_page ? kind_for(m) : PANEL_NONE;
+    enum panel_kind kind = kind_for(m);
+
+    if (!shown_on(page, kind)) {
+        kind = PANEL_NONE;
+    }
 
     lv_obj_set_hidden(panel.box, kind == PANEL_NONE);
     show_steps(kind);

@@ -17,7 +17,7 @@ the rest here is implementation choice.
 - Strip (28 px) above the tabs: a mini DRO on every page but Jog, the probing
   grid and Probe setup, which run down to the tabs.
 - Tab bar (50 px): Jog, Probe and a grid. The grid opens a page of tiles for
-  the other pages (Spindle and Settings for now); while one of those is open
+  the other pages (Program, Spindle and Settings); while one of those is open
   the third tab shows its name. The Probe tab opens the probing grid; on one of
   its pages the tab reads `< Name` and goes back to the grid. From another tab
   it reopens the last probing page.
@@ -67,9 +67,13 @@ grey, and is hidden while a message shows so the message has room. While the
 offset is rotated the badge reads `G54R` in amber on the same grey; the machine
 sheet gives the angle.
 
+While a move waits for the spindle to reach speed the state reads `WAIT SPINDLE`,
+in amber, until the wait ends. Stop on the Program page cancels it, as do Power
+off, the web page's stop and the E-stop.
+
 Messages replace the state in the top bar for 1.5 s, at the same bar height;
 text too wide for 20 px drops to 16 px. `HOLD BUTTON`, `BUSY`,
-`PICK A TARGET`, `LOAD PROBE`, `PROBE LOADED`, `SAFE Z FIRST` and `PROGRAM RUNNING` are amber;
+`NO PROGRAM`, `PICK A TARGET`, `LOAD PROBE`, `PROBE LOADED`, `SAFE Z FIRST` and `PROGRAM RUNNING` are amber;
 `REJECTED` and `FAILED` are red. `HOLD BUTTON`
 shows when a command is pressed or the wheel turned without the dead-man, and
 clears as soon as the dead-man is pressed. `X+ LIMIT` (and so on for each axis and
@@ -148,6 +152,14 @@ the default: Depth, Along, Step out and Cal touches show the INI value with
 value starts from it, and coming back to it stores 0 again. The values live in
 RAM and reset at boot.
 
+**Program** (from the grid). The loaded file with its line count, or the line
+being cut, then Start and Hold side by side and a full-width Stop. Start runs the
+program from its first line and needs the dead-man; it shows `NO PROGRAM` with
+nothing loaded and `PROGRAM RUNNING` during one. While paused it reads Resume, and
+the paused panel does not cover this page. Hold and Stop work without the
+dead-man, so a job can be stopped with one touch. During a spindle wait the page
+says `Press Stop to cancel`. Stop is not an E-stop.
+
 **Spindle** (from the grid). The speed in large digits, a hint below it, and
 the range under the box (`6,000`, `100 per click`, `24,000` from the host's
 limits). Tapping the box edits it with the wheel: 100 RPM per detent,
@@ -164,6 +176,15 @@ show `PROBE LOADED` with T99 in the spindle; neither sends anything.
 not repeated here; the top bar shows it. Firmware is the short git hash the
 build came from, with `+` when it had uncommitted changes; the build
 regenerates it every time. Protocol is the protocol version, or `unknown`.
+
+## Sleep
+
+After 5 minutes without a touch, wheel turn or button press the screen turns off.
+It stays on while the machine is doing anything: moving, running, paused or with
+the spindle turning. Only the dead-man button wakes it. Touches and the wheel do
+nothing while asleep, and the press that wakes it does not count as holding the
+dead-man: release it and press again. The page is as it was left. The link stays
+up throughout, so the host sees a connected pendant with the button released.
 
 ## Colours
 

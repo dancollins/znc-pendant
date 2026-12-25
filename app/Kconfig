@@ -1,3 +1,7 @@
+config APP_SLEEP_S
+	int "Seconds without use before the screen turns off"
+	default 300
+
 config APP_TOUCH_RAW
 	bool "Stream raw XPT2046 samples instead of using the input driver"
 	depends on SPI

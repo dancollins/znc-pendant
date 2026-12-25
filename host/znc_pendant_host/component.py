@@ -42,6 +42,8 @@ MESSAGE_TTL_S = 60.0
 ERROR_HOLD_S = 2.0
 SPINDLE_EDIT_PERIOD_S = 0.1
 
+NO_DEADMAN = (Action.HOLD, Action.STOP)
+
 
 class Component:
     def __init__(
@@ -246,7 +248,7 @@ class Component:
             return
         self._handled_id = p.action_id
         text = render(self._commands, p.action, p.arg, self._probe, p.params)
-        if not p.deadman:
+        if not p.deadman and p.action not in NO_DEADMAN:
             log.info("request %d rejected: dead-man released", p.action_id)
             self._handled_result = Result.REJECTED
         elif text is None:
@@ -262,6 +264,15 @@ class Component:
         elif p.action == Action.RESUME:
             log.info("request %d: resume", p.action_id)
             self._machine.resume(p.action_id)
+            self._handled_result = self._machine.result(p.action_id)
+        elif p.action in (Action.START, Action.HOLD, Action.STOP):
+            log.info("request %d: %s", p.action_id, text)
+            run = {
+                Action.START: self._machine.start_program,
+                Action.HOLD: self._machine.hold,
+                Action.STOP: self._machine.stop,
+            }[p.action]
+            run(p.action_id)
             self._handled_result = self._machine.result(p.action_id)
         elif p.action in (Action.POWER_ON, Action.POWER_OFF):
             log.info("request %d: %s", p.action_id, text)
@@ -298,6 +309,7 @@ class Component:
             run_time=status.run_time,
             limits=status.limits,
             homed=status.homed,
+            spindle_wait=status.spindle_wait,
             at_safe_z=status.homed and self._at_safe_z(),
             spindle_dir=status.spindle_dir,
             page=self._page,

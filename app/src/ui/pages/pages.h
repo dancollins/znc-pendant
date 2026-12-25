@@ -34,6 +34,9 @@ void zero_page_update(const struct ui_view* v);
 
 lv_obj_t* menu_page_create(lv_obj_t* parent);
 
+lv_obj_t* program_page_create(lv_obj_t* parent);
+void program_page_update(const struct ui_view* v);
+
 lv_obj_t* spindle_page_create(lv_obj_t* parent);
 void spindle_page_update(const struct ui_view* v);
 

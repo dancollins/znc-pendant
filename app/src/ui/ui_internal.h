@@ -28,6 +28,7 @@ struct ui_view
 };
 
 void ui_send(const struct request_msg* request);
+void ui_send_any(const struct request_msg* request);
 void ui_message(const char* text, enum ui_message_kind kind);
 bool ui_program_running(const struct machine_msg* m);
 

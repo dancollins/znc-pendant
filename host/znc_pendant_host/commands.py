@@ -30,6 +30,9 @@ BUILT_IN = {
     Action.RESUME: "resume",
     Action.POWER_ON: "power on",
     Action.POWER_OFF: "power off",
+    Action.START: "start the program",
+    Action.HOLD: "hold",
+    Action.STOP: "stop",
 }
 SPINDLE_NAMES = {
     SpindleDir.OFF: "spindle off",

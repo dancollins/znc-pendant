@@ -28,6 +28,8 @@ SIM_SPINDLE = SpindleSettings(
     min_rpm=6000, max_rpm=24000, default_rpm=6000, min_override=50, max_override=200
 )
 PROGRAM_RPM = 12000
+PROGRAM_FILE = "sim.ngc"
+SPINDLE_UP_S = 2.0
 SIM_PROBE = ProbeSettings(
     along_mm=5.0, depth_mm=5.0, step_out_mm=5.0, max_seek_mm=10.0, cal_touches=3
 )
@@ -90,6 +92,8 @@ class SimMachine(Machine):
         self._busy_state = State.IDLE
         self._results: Dict[int, Result] = {}
         self._program = program
+        self._held = False
+        self._spindle_up = 0.0
         self._homed = homed
         self._paused_id: Optional[int] = None
         self._tool = 1
@@ -135,16 +139,15 @@ class SimMachine(Machine):
             self._busy_state = State.OFF
             self._busy_until = self._clock() + POWER_S
         else:
-            self._spindle_dir = SpindleDir.OFF
-            if self._paused_id is not None:
-                self._results[self._paused_id] = Result.FAILED
-            self._paused_id = None
-            self._busy_until = 0.0
+            self._stop()
         self._results[request_id] = Result.DONE
 
     def spindle(self, request_id: int, direction: SpindleDir, rpm: int) -> None:
-        if not self._powered or self._program or self._paused_id is not None:
+        if not self._powered:
             self._results[request_id] = Result.REJECTED
+            return
+        if self._program or self._paused_id is not None:
+            self._results[request_id] = Result.BUSY
             return
         if direction != SpindleDir.OFF and self._tool == PROBE_TOOL:
             log.info("spindle %d: the probe is loaded", request_id)
@@ -174,7 +177,50 @@ class SimMachine(Machine):
         self._homed = True
         self._results[request_id] = Result.DONE
 
+    def start_program(self, request_id: int) -> None:
+        now = self._clock()
+        if not self._powered or not self._homed:
+            self._results[request_id] = Result.REJECTED
+            return
+        if self._program or self._paused_id is not None or now < self._busy_until:
+            self._results[request_id] = Result.BUSY
+            return
+        log.info("start %d", request_id)
+        self._program = True
+        self._run_start = now
+        self._spindle_up = now + SPINDLE_UP_S
+        self._results[request_id] = Result.DONE
+
+    def hold(self, request_id: int) -> None:
+        if not self._powered or not self._program or self._held:
+            self._results[request_id] = Result.REJECTED
+            return
+        log.info("hold %d", request_id)
+        self._held = True
+        self._results[request_id] = Result.DONE
+
+    def stop(self, request_id: int) -> None:
+        log.info("stop %d", request_id)
+        self._stop()
+        self._results[request_id] = Result.DONE
+
+    def _stop(self) -> None:
+        if self._paused_id is not None:
+            self._results[self._paused_id] = Result.FAILED
+        self._paused_id = None
+        self._next_tool = None
+        self._program = False
+        self._held = False
+        self._spindle_dir = SpindleDir.OFF
+        self._busy_until = 0.0
+        self._pending_mm = [0.0, 0.0, 0.0]
+
     def resume(self, request_id: int) -> None:
+        if self._held:
+            log.info("resume %d", request_id)
+            self._held = False
+            self._results[request_id] = Result.DONE
+            return
         if self._paused_id is None:
             self._results[request_id] = Result.REJECTED
             return
@@ -199,6 +245,10 @@ class SimMachine(Machine):
         if not self._powered or not self._homed:
             log.info("mdi %d: not homed", request_id)
             self._results[request_id] = Result.REJECTED
+            return
+        if self._program or self._paused_id is not None:
+            log.info("mdi %d: busy", request_id)
+            self._results[request_id] = Result.BUSY
             return
         self.mdi_log.append(text)
         change = TOOL_CHANGE.search(text)
@@ -327,7 +377,7 @@ class SimMachine(Machine):
         moving = now - self._last_move < JOG_SHOW_S
         if not self._powered:
             state = State.ESTOP
-        elif self._paused_id is not None:
+        elif self._paused_id is not None or self._held:
             state = State.HOLD
         elif now < self._busy_until:
             state = self._busy_state
@@ -353,7 +403,8 @@ class SimMachine(Machine):
             tool=self._tool,
             prompt=f"Load tool {self._next_tool}" if self._next_tool is not None else "",
             run_time=run_time,
-            file="sim.ngc" if self._program else "",
+            file=PROGRAM_FILE,
+            spindle_wait=state == State.RUN and now < self._spindle_up,
             line_text=f"G1 X{line % 50} Y{line % 30} F800" if self._program else "",
             work_offset="G54",
             probe=SIM_PROBE,

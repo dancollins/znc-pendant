@@ -22,6 +22,8 @@ LOG_MODULE_REGISTER(host_sim, LOG_LEVEL_INF);
 #define SIM_MIN_OVERRIDE 50
 #define SIM_MAX_OVERRIDE 200
 #define SIM_FILE "bracket-v3.ngc"
+#define SIM_LINES 1200
+#define SPINDLE_UP_MS 2000
 #define SIM_ANGLE_MDEG 1250
 
 enum sim_state
@@ -48,6 +50,9 @@ static struct
     bool homed;
     bool powered;
     bool paused;
+    bool program;
+    bool held;
+    int64_t program_start;
     enum spindle_dir spindle_dir;
     uint16_t spindle_rpm;
     uint16_t spindle_override;
@@ -137,6 +142,16 @@ static const struct smf_state sim_states[] = {
     [SIM_BUSY] = SMF_CREATE_STATE(busy_entry, busy_run, NULL, NULL, NULL),
 };
 
+static void stop_all(void)
+{
+    sim.program = false;
+    sim.held = false;
+    sim.paused = false;
+    sim.busy_request = false;
+    sim.busy_until = 0;
+    sim.spindle_dir = SPINDLE_OFF;
+}
+
 void host_sim_unhome(void)
 {
     sim.homed = false;
@@ -146,7 +161,7 @@ void host_sim_power_off(void)
 {
     sim.powered = false;
     sim.homed = false;
-    sim.spindle_dir = SPINDLE_OFF;
+    stop_all();
 }
 
 void host_sim_message(enum message_kind kind, const char* text)
@@ -283,12 +298,31 @@ static void run_action(const struct pendant_state* p)
     if (p->action == ACTION_POWER_OFF) {
         LOG_INF("power off");
         host_sim_power_off();
-        sim.paused = false;
+        sim.result = RESULT_DONE;
+        return;
+    }
+    if (p->action == ACTION_STOP) {
+        LOG_INF("stop");
+        stop_all();
         sim.result = RESULT_DONE;
         return;
     }
     if (!sim.powered) {
         sim.result = RESULT_REJECTED;
+        return;
+    }
+    if (p->action == ACTION_HOLD) {
+        sim.result = sim.program && !sim.held ? RESULT_DONE : RESULT_REJECTED;
+        sim.held = sim.program;
+        return;
+    }
+    if (p->action == ACTION_RESUME && sim.held) {
+        sim.held = false;
+        sim.result = RESULT_DONE;
+        return;
+    }
+    if (sim.program) {
+        sim.result = RESULT_BUSY;
         return;
     }
     if (p->action == ACTION_SPINDLE) {
@@ -312,8 +346,20 @@ static void run_action(const struct pendant_state* p)
         sim.result = RESULT_DONE;
         return;
     }
-    if (!sim.homed || sim.paused) {
+    if (!sim.homed) {
         sim.result = RESULT_REJECTED;
+        return;
+    }
+    if (sim.paused) {
+        sim.result = RESULT_BUSY;
+        return;
+    }
+    if (p->action == ACTION_START) {
+        LOG_INF("start");
+        sim.program = true;
+        sim.program_start = k_uptime_get();
+        sim.spindle_dir = SPINDLE_CW;
+        sim.result = RESULT_DONE;
         return;
     }
     switch ((enum action)p->action) {
@@ -416,12 +462,35 @@ static void handle(const struct pendant_state* p)
         return;
     }
     sim.handled_id = p->action_id;
-    if (!deadman(p)) {
+    if (!deadman(p) && p->action != ACTION_HOLD && p->action != ACTION_STOP) {
         LOG_INF("request %u rejected: dead-man released", p->action_id);
         sim.result = RESULT_REJECTED;
         return;
     }
     run_action(p);
+}
+
+static enum machine_state reported_state(void)
+{
+    if (sim.paused || sim.held) {
+        return MACHINE_HOLD;
+    }
+    return sim.program ? MACHINE_RUN : sim.reported;
+}
+
+static void report_program(struct host_state* h)
+{
+    const int64_t ms = k_uptime_get() - sim.program_start;
+
+    h->lines = SIM_LINES;
+    if (!sim.program) {
+        return;
+    }
+    h->run_time = (uint32_t)(ms / MSEC_PER_SEC);
+    h->line = (h->run_time * 7) % SIM_LINES + 1;
+    if (!sim.held && ms < SPINDLE_UP_MS) {
+        h->flags |= WIRE_MACHINE_SPINDLE_WAIT;
+    }
 }
 
 uint16_t host_sim_exchange(const struct pendant_state* p, struct host_state* h)
@@ -434,7 +503,7 @@ uint16_t host_sim_exchange(const struct pendant_state* p, struct host_state* h)
 
     *h = (struct host_state){
         .seq = sim.seq++,
-        .state = (uint8_t)(sim.paused ? MACHINE_HOLD : sim.reported),
+        .state = (uint8_t)reported_state(),
         .action_ack = sim.handled_id,
         .action_result = sim.result,
         .feed_override = 100,
@@ -446,6 +515,7 @@ uint16_t host_sim_exchange(const struct pendant_state* p, struct host_state* h)
     if (!sim.powered) {
         h->state = MACHINE_ESTOP;
     }
+    report_program(h);
     if (sim.spindle_dir == SPINDLE_CW) {
         h->flags |= WIRE_MACHINE_SPINDLE_CW;
     } else if (sim.spindle_dir == SPINDLE_CCW) {

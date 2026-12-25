@@ -16,6 +16,7 @@ struct tile
 };
 
 static const struct tile tiles[] = {
+    {"Program", UI_PAGE_PROGRAM},
     {"Spindle", UI_PAGE_SPINDLE},
     {"Settings", UI_PAGE_SETTINGS},
 };

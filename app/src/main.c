@@ -1,29 +1,17 @@
 #include <lvgl.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/display.h>
-#include <zephyr/drivers/led.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
 #include "comms/comms.h"
 #include "input/input.h"
+#include "screen.h"
 #include "ui/ui.h"
 
 LOG_MODULE_REGISTER(znc_pendant, LOG_LEVEL_INF);
 
 void screenshots_run(void);
-
-static void backlight_on(void)
-{
-#if DT_NODE_EXISTS(DT_ALIAS(backlight))
-    const struct device* const leds =
-        DEVICE_DT_GET(DT_PARENT(DT_ALIAS(backlight)));
-
-    if (device_is_ready(leds)) {
-        led_on(leds, DT_NODE_CHILD_IDX(DT_ALIAS(backlight)));
-    }
-#endif
-}
 
 int main(void)
 {
@@ -39,8 +27,7 @@ int main(void)
     ui_init();
     comms_start();
     lv_timer_handler();
-    display_blanking_off(display);
-    backlight_on();
+    screen_on();
     LOG_INF("ZNC pendant up");
 
     if (IS_ENABLED(CONFIG_APP_SCREENSHOTS)) {

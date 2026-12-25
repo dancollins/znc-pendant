@@ -7,7 +7,7 @@ import re
 import socket
 import threading
 import time
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from .commands import lift_height
 from .machine import Machine, Message, ProbeSettings, SpindleSettings, Status, fill_ini
@@ -38,7 +38,48 @@ ESTOP_STUCK = (
     "Power on failed: still in E-stop. Check the E-stop is out and the contactor is on."
 )
 NOT_ON = "Power on failed: the machine did not switch on."
+SPINDLE_WAIT_S = 0.5
+DIGITAL_INPUTS = 64
+RUN_START_S = 0.2
+RUN_SEEN_S = 1.0
+WAIT_SLICE_S = 0.01
+STOP_S = 2.0
 
+
+class SpindleWait:
+    def __init__(self, at_speed_input: Optional[int]) -> None:
+        self._input = at_speed_input
+        self._since: Optional[float] = None
+
+    def update(self, stat, held: Callable[[], bool], now: float) -> bool:
+        if self._input is None or not self._waiting(stat) or held():
+            self._since = None
+            return False
+        if self._since is None:
+            self._since = now
+        return now - self._since >= SPINDLE_WAIT_S
+
+    def _waiting(self, stat) -> bool:
+        spindle = stat.spindle[0] if stat.spindle else {}
+        return (
+            not stat.din[self._input]
+            and bool(spindle.get("enabled"))
+            and stat.queue > 0
+            and stat.current_vel == 0
+            and not stat.paused
+            and not stat.task_paused
+            and stat.feedrate > 0
+        )
+
+
+def read_at_speed_input(ini) -> Optional[int]:
+    value = ini.find("SPINDLE_DRIVE", "AT_SPEED")
+    if value is None:
+        return None
+    if value.strip().isdecimal() and int(value) < DIGITAL_INPUTS:
+        return int(value)
+    log.warning("[SPINDLE_DRIVE]AT_SPEED is not a digital input number: %r", value)
+    return None
 
 
 def z_reached(stat, lift: str) -> bool:
@@ -59,6 +100,8 @@ class LinuxCNCMachine(Machine):
         self._probe = load_probe_settings(linuxcnc, os.environ.get("INI_FILE_NAME"))
         self._ini = linuxcnc.ini(os.environ["INI_FILE_NAME"])
         self._hal = hal.component(name)
+        self._hal_value = hal.get_value
+        self._spindle_wait = SpindleWait(read_at_speed_input(self._ini))
         h = self._hal
         for axis in AXES:
             h.newpin(f"jog-counts-{axis}", hal.HAL_S32, hal.HAL_OUT)
@@ -136,6 +179,100 @@ class LinuxCNCMachine(Machine):
         with self._lock:
             self._results[request_id] = result
 
+    def start_program(self, request_id: int) -> None:
+        self._start(request_id, self._run_program)
+
+    def _run_program(self, request_id: int) -> None:
+        lc = self._lc
+        stat = lc.stat()
+        result = Result.FAILED
+        started = False
+        try:
+            stat.poll()
+            if stat.task_state != lc.STATE_ON or not all_homed(stat) or not stat.file:
+                result = Result.REJECTED
+            elif running(lc, stat):
+                result = Result.BUSY
+            else:
+                self._set_mode(stat, lc.MODE_AUTO)
+                started = True
+                self._cmd.auto(lc.AUTO_RUN, 0)
+                if self._wait(RUN_START_S) != lc.RCS_ERROR:
+                    result = Result.DONE
+        except Exception as exc:
+            log.error("start failed: %s", exc)
+        with self._lock:
+            self._results[request_id] = result
+        if started:
+            self._leave_auto(stat)
+
+    def _leave_auto(self, stat) -> None:
+        lc = self._lc
+        idle_ends = time.monotonic() + RUN_SEEN_S
+        try:
+            while True:
+                time.sleep(POLL_S)
+                stat.poll()
+                if stat.task_state != lc.STATE_ON or stat.task_mode != lc.MODE_AUTO:
+                    return
+                if running(lc, stat) or stat.queue > 0:
+                    idle_ends = 0.0
+                elif time.monotonic() >= idle_ends:
+                    self._set_mode(stat, lc.MODE_MANUAL)
+                    return
+        except Exception as exc:
+            log.error("returning to manual mode failed: %s", exc)
+
+    def hold(self, request_id: int) -> None:
+        lc = self._lc
+        stat = lc.stat()
+        result = Result.REJECTED
+        try:
+            stat.poll()
+            idle = stat.interp_state in (lc.INTERP_IDLE, lc.INTERP_PAUSED)
+            if stat.task_state == lc.STATE_ON and not idle and not stat.task_paused:
+                self._live_cmd.auto(lc.AUTO_PAUSE)
+                result = Result.DONE
+        except Exception as exc:
+            log.error("hold failed: %s", exc)
+            result = Result.FAILED
+        with self._lock:
+            self._results[request_id] = result
+
+    def stop(self, request_id: int) -> None:
+        result = Result.FAILED
+        try:
+            self._live_cmd.abort()
+            result = Result.DONE
+        except Exception as exc:
+            log.error("stop failed: %s", exc)
+        with self._lock:
+            self._results[request_id] = result
+            if self._worker is None or not self._worker.is_alive():
+                self._worker = threading.Thread(target=self._after_stop, daemon=True)
+                self._worker.start()
+
+    def _after_stop(self) -> None:
+        lc = self._lc
+        stat = lc.stat()
+        deadline = time.monotonic() + STOP_S
+        try:
+            while time.monotonic() < deadline:
+                stat.poll()
+                if stat.task_state != lc.STATE_ON or stat.task_mode == lc.MODE_MANUAL:
+                    return
+                if not running(lc, stat):
+                    self._set_mode(stat, lc.MODE_MANUAL)
+                    return
+                time.sleep(POLL_S)
+        except Exception as exc:
+            log.error("returning to manual mode failed: %s", exc)
+
+    def _feed_held(self) -> bool:
+        if self._hal_value("motion.feed-inhibit"):
+            return True
+        return bool(self._stat.feed_hold_enabled and self._hal_value("motion.feed-hold"))
+
     def power(self, request_id: int, on: bool) -> None:
         if on:
             self._start(request_id, self._run_power_on)
@@ -200,14 +337,14 @@ class LinuxCNCMachine(Machine):
                 if stat.task_state != lc.STATE_ESTOP:
                     break
                 self._cmd.state(lc.STATE_ESTOP_RESET)
-                self._cmd.wait_complete(MODE_TIMEOUT_S)
+                self._wait(MODE_TIMEOUT_S)
                 self._wait_state(stat, lambda st: st != lc.STATE_ESTOP)
             if stat.task_state == lc.STATE_ESTOP:
                 self._post(MessageKind.ERROR, ESTOP_STUCK)
             else:
                 if stat.task_state != lc.STATE_ON:
                     self._cmd.state(lc.STATE_ON)
-                    self._cmd.wait_complete(MODE_TIMEOUT_S)
+                    self._wait(MODE_TIMEOUT_S)
                     self._wait_state(stat, lambda st: st == lc.STATE_ON)
                 if stat.task_state == lc.STATE_ON:
                     result = Result.DONE
@@ -232,10 +369,10 @@ class LinuxCNCMachine(Machine):
         result = Result.FAILED
         try:
             stat.poll()
-            if (
+            if stat.task_state == lc.STATE_ON and running(lc, stat):
+                result = Result.BUSY
+            elif (
                 stat.task_state != lc.STATE_ON
-                or stat.interp_state != lc.INTERP_IDLE
-                or stat.task_paused
                 or (direction != SpindleDir.OFF and stat.tool_in_spindle == PROBE_TOOL)
             ):
                 result = Result.REJECTED
@@ -248,7 +385,7 @@ class LinuxCNCMachine(Machine):
                         lc.SPINDLE_FORWARD if direction == SpindleDir.CW else lc.SPINDLE_REVERSE
                     )
                     self._cmd.spindle(forward, float(clamp_rpm(rpm, self._spindle)), 0)
-                self._cmd.wait_complete(MODE_TIMEOUT_S)
+                self._wait(MODE_TIMEOUT_S)
                 result = Result.DONE
         except Exception as exc:
             log.error("spindle %s failed: %s", direction.name, exc)
@@ -281,7 +418,7 @@ class LinuxCNCMachine(Machine):
         with self._lock:
             busy = self._worker is not None and self._worker.is_alive()
             if busy:
-                self._results[request_id] = Result.REJECTED
+                self._results[request_id] = Result.BUSY
                 return
             self._results[request_id] = Result.PENDING
             self._worker = threading.Thread(
@@ -295,18 +432,20 @@ class LinuxCNCMachine(Machine):
         result = Result.FAILED
         try:
             stat.poll()
-            if stat.task_state != lc.STATE_ON or stat.interp_state != lc.INTERP_IDLE:
+            if stat.task_state != lc.STATE_ON:
                 result = Result.REJECTED
+            elif stat.interp_state != lc.INTERP_IDLE:
+                result = Result.BUSY
             else:
                 self._set_mode(stat, lc.MODE_MANUAL)
                 self._cmd.teleop_enable(0)
-                self._cmd.wait_complete(MODE_TIMEOUT_S)
+                self._wait(MODE_TIMEOUT_S)
                 self._cmd.home(-1)
-                self._cmd.wait_complete(MODE_TIMEOUT_S)
+                self._wait(MODE_TIMEOUT_S)
                 result = self._wait_homed(stat)
                 if result == Result.DONE:
                     self._cmd.teleop_enable(1)
-                    self._cmd.wait_complete(MODE_TIMEOUT_S)
+                    self._wait(MODE_TIMEOUT_S)
         except Exception as exc:
             log.error("home all failed: %s", exc)
         with self._lock:
@@ -326,10 +465,18 @@ class LinuxCNCMachine(Machine):
                 return Result.FAILED
         return Result.FAILED
 
+    def _wait(self, timeout: float) -> int:
+        deadline = time.monotonic() + timeout
+        while True:
+            done = self._cmd.wait_complete(WAIT_SLICE_S)
+            if done != -1 or time.monotonic() >= deadline:
+                return done
+            time.sleep(WAIT_SLICE_S)
+
     def _set_mode(self, stat, mode) -> None:
         if stat.task_mode != mode:
             self._cmd.mode(mode)
-            if self._cmd.wait_complete(MODE_TIMEOUT_S) == -1:
+            if self._wait(MODE_TIMEOUT_S) == -1:
                 raise RuntimeError("timed out changing mode")
 
     def result(self, request_id: int) -> Result:
@@ -342,24 +489,21 @@ class LinuxCNCMachine(Machine):
         result = Result.FAILED
         try:
             stat.poll()
-            if (
-                stat.task_state != lc.STATE_ON
-                or stat.interp_state != lc.INTERP_IDLE
-                or stat.task_paused
-                or not all_homed(stat)
-            ):
+            if stat.task_state != lc.STATE_ON or not all_homed(stat):
                 result = Result.REJECTED
+            elif running(lc, stat):
+                result = Result.BUSY
             else:
                 if stat.task_mode != lc.MODE_MDI:
                     self._cmd.mode(lc.MODE_MDI)
-                    if self._cmd.wait_complete(MODE_TIMEOUT_S) == -1:
+                    if self._wait(MODE_TIMEOUT_S) == -1:
                         raise RuntimeError("timed out entering MDI mode")
                 if not TOOL_CHANGE.search(text):
                     self._info_until = math.inf
                 self._cmd.mdi(text)
                 result = self._wait_idle(stat)
                 self._cmd.mode(lc.MODE_MANUAL)
-                self._cmd.wait_complete(MODE_TIMEOUT_S)
+                self._wait(MODE_TIMEOUT_S)
         except Exception as exc:
             log.error("mdi %r failed: %s", text, exc)
         self._info_until = min(self._info_until, time.monotonic() + MESSAGE_GRACE_S)
@@ -392,7 +536,8 @@ class LinuxCNCMachine(Machine):
         state = self._state(s)
         self._track_run_time(state)
         self._load_file(s.file)
-        line = max(s.motion_line, s.current_line) if state == State.RUN else 0
+        in_program = state in (State.RUN, State.HOLD) and s.task_mode == lc.MODE_AUTO
+        line = (s.motion_line or s.current_line) if in_program else 0
         spindle = s.spindle[0] if s.spindle else {}
         return Status(
             state=state,
@@ -415,6 +560,7 @@ class LinuxCNCMachine(Machine):
             spindle=self._spindle,
             limits=limit_bits(s),
             homed=all_homed(s),
+            spindle_wait=self._spindle_wait.update(s, self._feed_held, time.monotonic()),
         )
 
     def _state(self, s) -> State:
@@ -454,6 +600,10 @@ class LinuxCNCMachine(Machine):
                 self._lines = f.read().splitlines()
         except OSError:
             self._lines = []
+
+
+def running(lc, stat) -> bool:
+    return stat.interp_state != lc.INTERP_IDLE or bool(stat.task_paused)
 
 
 def open_message_socket() -> Optional[socket.socket]:

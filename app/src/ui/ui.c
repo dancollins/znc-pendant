@@ -13,6 +13,7 @@
 #include "panel.h"
 #include "popup.h"
 #include "sheet.h"
+#include "sleep.h"
 #include "strip.h"
 #include "symbols/icons.h"
 #include "theme.h"
@@ -93,6 +94,7 @@ static int tab_for(enum ui_page page)
         case UI_PAGE_ZERO:
             return TAB_PROBE;
         case UI_PAGE_MENU:
+        case UI_PAGE_PROGRAM:
         case UI_PAGE_SPINDLE:
         case UI_PAGE_SETTINGS:
             return TAB_MORE;
@@ -104,6 +106,8 @@ static int tab_for(enum ui_page page)
 static const char* more_name(enum ui_page page)
 {
     switch (page) {
+        case UI_PAGE_PROGRAM:
+            return "Program";
         case UI_PAGE_SPINDLE:
             return "Spindle";
         case UI_PAGE_SETTINGS:
@@ -162,6 +166,10 @@ static void show_tabs(void)
     lv_obj_invalidate(ui.back_icon);
 
     lv_label_set_text(ui.tab_labels[TAB_MORE], name);
+    lv_obj_set_style_text_font(
+        ui.tab_labels[TAB_MORE],
+        ui.page == UI_PAGE_PROGRAM ? &font_sans_14 : &font_sans_16,
+        0);
     lv_obj_set_hidden(ui.more_icon, name[0] != '\0');
     icon_set_color(ui.more_icon, active == TAB_MORE ? C_ACC : C_TX3);
     lv_obj_invalidate(ui.more_icon);
@@ -312,6 +320,8 @@ static void check_result(void)
         ui_message("REJECTED", UI_MESSAGE_ALARM);
     } else if (m->result == RESULT_FAILED) {
         ui_message("FAILED", UI_MESSAGE_ALARM);
+    } else if (m->result == RESULT_BUSY) {
+        ui_message("BUSY", UI_MESSAGE_WARN);
     }
 }
 
@@ -493,7 +503,7 @@ static void publish_controls(void)
 
 static void update_cover(void)
 {
-    const bool panel = panel_update(&ui.view, ui.page != UI_PAGE_SETTINGS);
+    const bool panel = panel_update(&ui.view, ui.page);
     const bool popup = popup_update(&ui.view);
     const bool sheet = ui.sheet_wanted && !popup;
     const bool covered = panel || popup || sheet;
@@ -526,6 +536,7 @@ static void redraw(void)
     probe_op_page_update(&ui.view);
     probe_setup_page_update(&ui.view);
     zero_page_update(&ui.view);
+    program_page_update(&ui.view);
     spindle_page_update(&ui.view);
     settings_page_update(&ui.view);
 }
@@ -564,6 +575,7 @@ void ui_init(void)
         probe_setup_page_create(page_box(scr, UI_TALL_H));
     ui.pages[UI_PAGE_ZERO] = zero_page_create(page_box(scr, UI_BODY_H));
     ui.pages[UI_PAGE_MENU] = menu_page_create(page_box(scr, UI_BODY_H));
+    ui.pages[UI_PAGE_PROGRAM] = program_page_create(page_box(scr, UI_BODY_H));
     ui.pages[UI_PAGE_SPINDLE] = spindle_page_create(page_box(scr, UI_BODY_H));
     ui.pages[UI_PAGE_SETTINGS] = settings_page_create(page_box(scr, UI_BODY_H));
     strip_create(scr);
@@ -573,11 +585,13 @@ void ui_init(void)
     popup_create(scr);
 
     smf_set_initial(SMF_CTX(&ui), &page_state);
+    sleep_init();
     ui_step();
 }
 
 void ui_step(void)
 {
+    sleep_step(&ui.view);
     read_input();
     smf_run_state(SMF_CTX(&ui));
     read_bus();
@@ -686,13 +700,18 @@ void ui_spindle_edit(bool editing)
 
 void ui_send(const struct request_msg* request)
 {
+    if (!offline() && !input_deadman_held()) {
+        ui_message("HOLD BUTTON", UI_MESSAGE_HOLD);
+        return;
+    }
+    ui_send_any(request);
+}
+
+void ui_send_any(const struct request_msg* request)
+{
     struct request_msg r = *request;
 
     if (offline()) {
-        return;
-    }
-    if (!input_deadman_held()) {
-        ui_message("HOLD BUTTON", UI_MESSAGE_HOLD);
         return;
     }
     if (ui.request_id == 0) {

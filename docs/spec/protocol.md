@@ -106,7 +106,7 @@ definition's `probe_params`.
 Everything except the action fields is plain state (dead-man, page, axis, step,
 `jog_count`, the spindle fields) and is never acknowledged. Only one-off
 requests are: zero axis, zero all, go X0 Y0, safe Z, load probe, probe, home
-all, resume, power on, power off, spindle and clear rotation. `params` belong
+all, resume, power on, power off, spindle, clear rotation, start, hold and stop. `params` belong
 to the request: they repeat with it and are read only with it.
 
 The spindle fields are state too. While the spindle edit flag and the dead-man
@@ -119,7 +119,7 @@ A button press sets a new `action_id` with its `action` and `arg`. The pendant
 repeats them in every frame until the host acknowledges that id; a newer press
 replaces an unacknowledged one. The host acts on each id once, and only when
 the dead-man flag is set in the same frame; otherwise it acknowledges with
-`rejected`. Ids start from a random value at boot and never use 0, so a
+`rejected`. Hold and stop are the exception: they work without the dead-man. Ids start from a random value at boot and never use 0, so a
 restarted pendant does not repeat ids the host has already handled.
 
 ### Version
@@ -279,9 +279,11 @@ must merge these lines.
 ### Requests
 
 Requests run through `linuxcnc.command()` on a worker thread, so the loop and
-heartbeat never block; a request while the worker is busy is rejected. Most
-are MDI: the machine must be on, homed, not paused and the interpreter idle,
-or the request is rejected. The worker switches to MDI mode, sends the command,
+heartbeat never block. The LinuxCNC module holds up every Python thread during
+`wait_complete()`, so the worker only calls it for 10 ms at a time; a longer
+wait would trip the watchdog. A request while the worker or the interpreter is
+busy, or LinuxCNC is paused, returns `busy`. Most requests are MDI: the machine
+must be on and homed, or the request is rejected. The worker switches to MDI mode, sends the command,
 reports `pending` until the interpreter is idle and not paused, then reports
 `done` or `failed` and switches back to manual mode so the wheel works again.
 While LinuxCNC is paused (an `M0` in an M6 remap) the 600 s timeout does not
@@ -295,6 +297,16 @@ no joint starts homing within 2 s.
 Resume does not use the worker, so it works while the paused request is still
 pending: when LinuxCNC is paused it sends `auto(AUTO_RESUME)` and reports
 `done`; otherwise `rejected`.
+
+Start needs the machine on, homed and idle, with a program loaded. It switches
+to automatic mode, runs the program from its first line and reports `done` once
+it has started. The worker then waits for the program to end and switches back to
+manual mode, so the wheel works again.
+
+Hold and Stop do not use the worker, and need no dead-man. Hold sends
+`auto(AUTO_PAUSE)` while a program or MDI command is running, otherwise it is
+rejected. Stop sends `abort()`, which ends whatever is running and stops the
+spindle, then the host switches to manual mode. Stop is not an E-stop.
 
 The component reads the machine's result for the latest request on every
 loop. The pendant stops repeating a request once it is acknowledged, so a
@@ -314,6 +326,9 @@ result that arrives later still reaches it.
 | Power off | `state(STATE_OFF)`, not MDI |
 | Spindle | `spindle()` in manual mode, not MDI |
 | Clear rotation | `G10 L2 P0 R0` |
+| Start | `auto(AUTO_RUN, 0)`, not MDI |
+| Hold | `auto(AUTO_PAUSE)`, not MDI |
+| Stop | `abort()`, not MDI |
 
 The safe height is the Z of the Safe Z command. Go X0 Y0 is rejected while the
 machine Z is more than 0.01 mm below it, whatever the pendant shows. Tested
@@ -329,8 +344,7 @@ request fails and the pendant shows an error message saying which. Power off
 switches the machine off and leaves E-stop alone; the pendant has no E-stop
 button.
 
-Spindle is rejected unless the machine is on, the interpreter idle and not
-paused; CW and CCW are also rejected with tool 99 (the probe) in the spindle.
+Spindle is rejected unless the machine is on; CW and CCW are also rejected with tool 99 (the probe) in the spindle.
 The speed is clamped to `[DISPLAY]MIN_SPINDLE_0_SPEED` and
 `MAX_SPINDLE_0_SPEED`. A live speed change is only applied in manual mode with
 the interpreter idle and the spindle turning; a live override change is applied
@@ -372,8 +386,19 @@ pendant's Resume continues it.
 The host frame comes from `linuxcnc.stat()`. Work position is
 `actual_position - g5x_offset - tool_offset`, rotated by `-rotation_xy`, minus
 `g92_offset`. This follows the AXIS GUI and is not stated in the LinuxCNC docs.
-Program line count and line text come from reading the loaded file. Run time is
-counted by the component while the program runs.
+Program line count and line text come from reading the loaded file. The line is
+`motion_line`, the one being cut; `current_line` runs ahead of it, so it is used
+only until the first move. Run time is counted by the component while the program
+runs.
+
+After M3, LinuxCNC holds the next feed move until `spindle.0.at-speed` is true,
+and reports nothing. The host sets the `SPINDLE_WAIT` flag once all of these
+have been true for 0.5 s, and clears it as soon as one is not: the at-speed input
+is false, the spindle is on, a move is queued, the velocity is 0, nothing is
+paused, the feed override is above 0, and `motion.feed-hold` and
+`motion.feed-inhibit` are off (read from HAL, because `stat` does not show them).
+`[SPINDLE_DRIVE]AT_SPEED` in the `.ini` gives the number of the digital input that
+carries at-speed. Without it the flag is never set.
 
 ### Simulator
 

@@ -67,6 +67,9 @@ values = [
   ["POWER_OFF", 10, "Switch the machine off"],
   ["SPINDLE", 11, "arg is the spindle_dir, at spindle_rpm"],
   ["CLEAR_ROTATION", 12, "Clear the work offset's XY rotation"],
+  ["START", 13, "Run the loaded program from its first line"],
+  ["HOLD", 14, "Pause the program or MDI command; RESUME carries on. Needs no dead-man"],
+  ["STOP", 15, "Abort whatever is running, and stop the spindle. Needs no dead-man"],
 ]
 
 [enums.result]
@@ -75,6 +78,7 @@ values = [
   ["DONE", 1, ""],
   ["REJECTED", 2, "Not run"],
   ["FAILED", 3, "Started but did not finish"],
+  ["BUSY", 4, "Not run, because something else is still running"],
 ]
 
 [enums.spindle_dir]
@@ -154,6 +158,7 @@ bits = [
   ["SPINDLE_CW", 1, "Spindle turning CW"],
   ["SPINDLE_CCW", 2, "Spindle turning CCW"],
   ["AT_SAFE_Z", 3, "Homed, with Z at the safe height or above"],
+  ["SPINDLE_WAIT", 4, "A move is waiting for the spindle to reach speed"],
 ]
 
 [frames]

@@ -105,7 +105,7 @@ definition's `probe_params`.
 
 Everything except the action fields is plain state (dead-man, page, axis, step,
 `jog_count`, the spindle fields) and is never acknowledged. Only one-off
-requests are: zero axis, zero all, go X0 Y0, safe Z, load probe, probe, home
+requests are: zero axis, zero all, go X0 Y0, safe Z, load probe, unload probe, probe, home
 all, resume, power on, power off, spindle, clear rotation, start, hold and stop. `params` belong
 to the request: they repeat with it and are read only with it.
 
@@ -308,6 +308,10 @@ Hold and Stop do not use the worker, and need no dead-man. Hold sends
 rejected. Stop sends `abort()`, which ends whatever is running and stops the
 spindle, then the host switches to manual mode. Stop is not an E-stop.
 
+Unload probe is rejected unless T99 is in the spindle, so it never removes another
+tool. While LinuxCNC is paused in a tool change the prompt is `Load tool N`, or
+`Remove tool N` for `M6 T0`.
+
 The component reads the machine's result for the latest request on every
 loop. The pendant stops repeating a request once it is acknowledged, so a
 result that arrives later still reaches it.
@@ -319,6 +323,7 @@ result that arrives later still reaches it.
 | Go X0 Y0 | `G0 X0 Y0` |
 | Safe Z | `G53 G0 Z0` |
 | Load probe | `M6 T99` |
+| Unload probe | `M6 T0` |
 | Probe | The PrintNC routine for the target, below |
 | Home all | `home(-1)`, not MDI |
 | Resume | `auto(AUTO_RESUME)`, not MDI |

@@ -93,3 +93,5 @@ without discussion.
 | 85 | While a move waits for the spindle to reach speed the top bar shows `WAIT SPINDLE`. It is live state from the host, off unless the `.ini` names the at-speed input. | 2026-12-25 |
 | 86 | A request refused because something else is running shows `BUSY`, not `REJECTED`. | 2026-12-25 |
 | 87 | The screen turns off after 5 minutes without use, and only the dead-man button wakes it; the waking press does nothing else. It stays on while the machine is running, paused or has the spindle turning. The link stays up. | 2026-12-25 |
+| 88 | Size X, Size Y and Angle spacing on Probe setup step 1 mm per detent with no acceleration: probing finds the exact size, and the speed-up made one detent jump by up to 100 mm. Changes part of 72. | 2026-12-25 |
+| 89 | Load probe becomes Unload probe (`M6 T0`) while T99 is in the spindle. The host refuses it for any other tool. It pauses with `Remove tool 99` until Resume, like loading. | 2026-12-25 |

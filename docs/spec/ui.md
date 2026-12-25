@@ -42,7 +42,7 @@ button and keeps the tabs, so Settings can still be opened.
 
 **PAUSED** while LinuxCNC is paused (an `M0`, such as the M6 tool change)
 covers only the page body and leaves the tabs: the host's prompt (`Load tool
-N` in a tool change), else the current line text, else `Resume when ready`,
+N` or `Remove tool N` in a tool change), else the current line text, else `Resume when ready`,
 and a green Resume button.
 
 While the panel covers the Jog page the wheel does not jog and shows no
@@ -106,7 +106,8 @@ has a toggle. Zero and Setup are outlined lighter.
 
 **Operation pages.** One page per operation. A key across the top gives the
 values the routine will use; the drawing fills the rest of the body; below it
-Load probe (`M6 T99`) and the action buttons. Measure only reports; Zero sets
+Load probe (`M6 T99`) and the action buttons. While T99 is in the spindle the
+first button is Unload probe (`M6 T0`) instead. Measure only reports; Zero sets
 the work offset. Nothing is sent unless T99 is in the spindle (`LOAD PROBE`),
 because the routines' own check stops with an error the host cannot see.
 
@@ -144,9 +145,10 @@ Size Y; then Angle spacing, Angle points, Pin dia, Runout angles, Cal touches.
 Sizes are shared by Boss, Hole, Web and Slot. Tapping a row edits it with the
 wheel, outlined blue; tapping it again, the page, or leaving ends the edit. The
 wheel needs no dead-man here, because nothing reaches the machine until a
-probe page sends a request with the dead-man held. Distances step 0.1 mm per
-detent, the pin 0.001 mm, counts 1. Turning faster speeds it up: 5 detents in
-150 ms steps x10, 12 x100, 24 x1000 for the pin and sizes. A value at 0 uses
+probe page sends a request with the dead-man held. Size X, Size Y and Angle
+spacing step 1 mm per detent and counts step 1, however fast the wheel turns.
+Depth, Along and Step out step 0.1 mm and the pin 0.001 mm, and turning faster
+speeds those up: 5 detents in 150 ms steps x10, 12 x100, and 24 x1000 for the pin. A value at 0 uses
 the default: Depth, Along, Step out and Cal touches show the INI value with
 `INI`; Size X shows `Any`, Size Y `= X`, spacing and pin `--`. Editing an INI
 value starts from it, and coming back to it stores 0 again. The values live in

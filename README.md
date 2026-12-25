@@ -165,6 +165,7 @@ interpreter is idle:
 | Go X0 Y0 | `G0 X0 Y0`, only with Z at the Safe Z height or above |
 | Safe Z | `G53 G0 Z0` |
 | Load probe | `M6 T99` (runs your M6 remap, so the machine moves) |
+| Unload probe | `M6 T0`, in place of Load probe while T99 is in the spindle (also runs your M6 remap) |
 | Probe | The PrintNC's probe routine for the page and target: `probe_corner`, `probe_corner_in`, `probe_x`, `probe_y`, `probe_z`, `probe_boss`, `probe_hole`, `probe_web`, `probe_slot`, `probe_angle`, `probe_calibrate` or `probe_runout` (see [protocol](docs/spec/protocol.md#requests)) |
 | Clear rotation | `G10 L2 P0 R0` |
 

@@ -631,6 +631,8 @@ def tool_prompt(s) -> str:
     pocket = getattr(s, "pocket_prepped", -1)
     if pocket is None or not 0 <= pocket < len(s.tool_table):
         return ""
+    if pocket == 0:
+        return f"Remove tool {s.tool_in_spindle}" if s.tool_in_spindle > 0 else ""
     tool = s.tool_table[pocket].id
     if tool <= 0 or tool == s.tool_in_spindle:
         return ""

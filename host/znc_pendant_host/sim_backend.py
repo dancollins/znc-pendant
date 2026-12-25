@@ -234,6 +234,13 @@ class SimMachine(Machine):
         self._busy_state = State.MDI
         self._busy_until = self._clock() + MDI_S
 
+    def _prompt(self) -> str:
+        if self._next_tool is None:
+            return ""
+        if self._next_tool == 0:
+            return f"Remove tool {self._tool}" if self._tool > 0 else ""
+        return f"Load tool {self._next_tool}"
+
     def messages(self) -> List[Message]:
         now = self._clock()
         due = [m for at, m in self._messages if at <= now]
@@ -401,7 +408,7 @@ class SimMachine(Machine):
             rotation_deg=self._rotation_deg,
             feed=800 if self._program else 0,
             tool=self._tool,
-            prompt=f"Load tool {self._next_tool}" if self._next_tool is not None else "",
+            prompt=self._prompt(),
             run_time=run_time,
             file=PROGRAM_FILE,
             spindle_wait=state == State.RUN and now < self._spindle_up,

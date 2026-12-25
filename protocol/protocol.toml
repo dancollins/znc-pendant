@@ -70,6 +70,7 @@ values = [
   ["START", 13, "Run the loaded program from its first line"],
   ["HOLD", 14, "Pause the program or MDI command; RESUME carries on. Needs no dead-man"],
   ["STOP", 15, "Abort whatever is running, and stop the spindle. Needs no dead-man"],
+  ["UNLOAD_PROBE", 16, "Rejected unless the probe is in the spindle"],
 ]
 
 [enums.result]

@@ -499,6 +499,33 @@ def test_tool_change_prompts_for_the_tool(rig):
     assert collect_pages(rig)[Page.PROMPT].rstrip(b"\x00") == b""
 
 
+def test_unload_probe_empties_the_spindle(rig):
+    pendant, machine = rig[2], rig[3]
+    machine._tool = 99
+    pendant.state.deadman = True
+    run(rig, 0.1)
+    pendant.press(Action.UNLOAD_PROBE)
+    pages = collect_pages(rig)
+    assert machine.mdi_log[-1] == "M6 T0"
+    assert pages[Page.PROMPT].rstrip(b"\x00") == b"Remove tool 99"
+    assert pendant.host.tool == 99
+    pendant.press(Action.RESUME)
+    run(rig, 0.5)
+    assert pendant.host.tool == 0
+    assert collect_pages(rig)[Page.PROMPT].rstrip(b"\x00") == b""
+
+
+def test_unload_probe_rejected_without_the_probe(rig):
+    pendant, machine = rig[2], rig[3]
+    machine._tool = 5
+    pendant.state.deadman = True
+    run(rig, 0.1)
+    pendant.press(Action.UNLOAD_PROBE)
+    run(rig, 0.1)
+    assert pendant.host.action_result == Result.REJECTED
+    assert machine.mdi_log == []
+
+
 def test_sim_tool_change_loads_any_tool(rig):
     machine = rig[3]
     machine.mdi(5, "T3 M6")
@@ -597,6 +624,8 @@ def test_tool_prompt_names_the_prepared_tool():
     assert tool_prompt(FakeStat(2, 1)) == "Load tool 99"
     assert tool_prompt(FakeStat(2, 99)) == ""
     assert tool_prompt(FakeStat(-1, 1)) == ""
+    assert tool_prompt(FakeStat(0, 99)) == "Remove tool 99"
+    assert tool_prompt(FakeStat(0, 0)) == ""
 
 
 def test_ini_references_become_values():

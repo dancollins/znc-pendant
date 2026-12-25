@@ -41,6 +41,7 @@ static struct
     int32_t last_count;
     uint16_t handled_id;
     uint16_t tool;
+    uint16_t next_tool;
     uint8_t result;
     enum machine_state reported;
     enum machine_state busy_state;
@@ -150,6 +151,14 @@ static void stop_all(void)
     sim.busy_request = false;
     sim.busy_until = 0;
     sim.spindle_dir = SPINDLE_OFF;
+}
+
+static void change_tool(const struct pendant_state* p, uint16_t tool)
+{
+    sim.next_tool = tool;
+    sim.paused = true;
+    sim.paused_id = p->action_id;
+    sim.result = RESULT_PENDING;
 }
 
 void host_sim_unhome(void)
@@ -335,6 +344,7 @@ static void run_action(const struct pendant_state* p)
         if (sim.paused) {
             LOG_INF("resume");
             sim.paused = false;
+            sim.tool = sim.next_tool;
             busy(MACHINE_MDI, MDI_MS);
         }
         return;
@@ -390,10 +400,15 @@ static void run_action(const struct pendant_state* p)
             break;
         case ACTION_LOAD_PROBE:
             LOG_INF("load probe: M6 T99");
-            sim.tool = WIRE_PROBE_TOOL;
-            sim.paused = true;
-            sim.paused_id = p->action_id;
-            sim.result = RESULT_PENDING;
+            change_tool(p, WIRE_PROBE_TOOL);
+            return;
+        case ACTION_UNLOAD_PROBE:
+            if (sim.tool != WIRE_PROBE_TOOL) {
+                sim.result = RESULT_REJECTED;
+                return;
+            }
+            LOG_INF("unload probe: M6 T0");
+            change_tool(p, 0);
             return;
         case ACTION_PROBE: {
             const uint8_t target = p->arg & ~WIRE_PROBE_ZERO;
@@ -546,7 +561,14 @@ uint16_t host_sim_exchange(const struct pendant_state* p, struct host_state* h)
 
         protocol_put_probe(h->page_data, &probe_page);
     } else if (sim.page == WIRE_PAGE_PROMPT && sim.paused) {
-        snprintf((char*)h->page_data, WIRE_PAGE_SIZE, "Load tool %u", sim.tool);
+        const bool load = sim.next_tool != 0;
+
+        snprintf(
+            (char*)h->page_data,
+            WIRE_PAGE_SIZE,
+            "%s tool %u",
+            load ? "Load" : "Remove",
+            load ? sim.next_tool : sim.tool);
     } else if (sim.page == WIRE_PAGE_SPINDLE) {
         const struct spindle_settings spindle = {
             .min_rpm = SIM_MIN_RPM,

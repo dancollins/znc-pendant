@@ -14,6 +14,7 @@ from .protocol import (
     MESSAGE_MAX,
     PAGE_COUNT,
     PAGES,
+    PROBE_TOOL,
     STEPS_MM,
     Action,
     HostFrame,
@@ -74,6 +75,7 @@ class Component:
         self._seq = 0
         self._page = 0
         self._probe = ProbeSettings()
+        self._tool = 0
         self._message: Optional[Message] = None
         self._message_id = 0
         self._message_at = 0.0
@@ -257,6 +259,9 @@ class Component:
         elif p.action == Action.GOTO_XY0 and not self._at_safe_z():
             log.info("request %d rejected: Z is below the safe height", p.action_id)
             self._handled_result = Result.REJECTED
+        elif p.action == Action.UNLOAD_PROBE and self._tool != PROBE_TOOL:
+            log.info("request %d rejected: the probe is not loaded", p.action_id)
+            self._handled_result = Result.REJECTED
         elif p.action == Action.HOME_ALL:
             log.info("request %d: home all", p.action_id)
             self._machine.home_all(p.action_id)
@@ -293,6 +298,7 @@ class Component:
     def _send(self) -> None:
         status = self._machine.status()
         self._probe = status.probe
+        self._tool = status.tool
         out = HostFrame(
             seq=self._seq,
             state=status.state,

@@ -250,6 +250,15 @@ void screenshots_run(void)
 
     ui_send_any(&(struct request_msg){.action = ACTION_STOP});
     k_msleep(100);
+    ui_open_probe(PROBE_KIND_OUTSIDE);
+    shot("39-probe-unload");
+    input_set_deadman(true);
+    send((struct request_msg){.action = ACTION_UNLOAD_PROBE});
+    k_msleep(100);
+    shot("40-unload-paused");
+    send((struct request_msg){.action = ACTION_RESUME});
+    k_msleep(600);
+    input_set_deadman(false);
     ui_show_page(UI_PAGE_JOG);
     host_sim_set_protocol(PROTOCOL_VERSION + 1);
     k_msleep(400);

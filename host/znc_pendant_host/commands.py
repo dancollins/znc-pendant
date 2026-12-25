@@ -22,6 +22,7 @@ DEFAULT_COMMANDS: Dict[Action, str] = {
     Action.GOTO_XY0: "G0 X0 Y0",
     Action.SAFE_Z: "G53 G0 Z0",
     Action.LOAD_PROBE: f"M6 T{PROBE_TOOL}",
+    Action.UNLOAD_PROBE: "M6 T0",
     Action.CLEAR_ROTATION: "G10 L2 P0 R0",
 }
 

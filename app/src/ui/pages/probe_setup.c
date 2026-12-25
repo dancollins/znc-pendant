@@ -18,7 +18,7 @@
 #define TITLE_LEN 24
 #define UM_PER_CMM 10
 #define MM_MAX 50000
-#define SIZE_MAX_UM 500000
+#define SIZE_LIMIT 500000
 #define PIN_MAX_UM 50000
 #define POINTS_MAX 20
 #define RUNOUT_MAX 36
@@ -50,10 +50,10 @@ static const struct row_def rows[SETUP_ROW_COUNT] = {
     [SETUP_DEPTH] = {"Depth", 0, MM_MAX, 100, 2, false, ZERO_INI},
     [SETUP_ALONG] = {"Along (corners)", 0, MM_MAX, 100, 2, false, ZERO_INI},
     [SETUP_STEP_OUT] = {"Step out (faces)", 0, MM_MAX, 100, 2, false, ZERO_INI},
-    [SETUP_SIZE_X] = {"Size X", 0, SIZE_MAX_UM, 100, 3, false, ZERO_ANY},
-    [SETUP_SIZE_Y] = {"Size Y", 0, SIZE_MAX_UM, 100, 3, false, ZERO_SAME},
+    [SETUP_SIZE_X] = {"Size X", 0, SIZE_LIMIT, 1000, 0, false, ZERO_ANY},
+    [SETUP_SIZE_Y] = {"Size Y", 0, SIZE_LIMIT, 1000, 0, false, ZERO_SAME},
     [SETUP_SPACING] =
-        {"Angle spacing", -SIZE_MAX_UM, SIZE_MAX_UM, 100, 3, false, ZERO_UNSET},
+        {"Angle spacing", -SIZE_LIMIT, SIZE_LIMIT, 1000, 0, false, ZERO_UNSET},
     [SETUP_POINTS] = {"Angle points", 2, POINTS_MAX, 1, 0, true, ZERO_NONE},
     [SETUP_PIN] = {"Pin dia", 0, PIN_MAX_UM, 1, 3, false, ZERO_UNSET},
     [SETUP_RUNOUT] = {"Runout angles", 2, RUNOUT_MAX, 1, 0, true, ZERO_NONE},

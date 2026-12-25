@@ -63,6 +63,8 @@ static struct
     int axis[2];
     struct probe_settings ini;
     bool probe_loaded;
+    bool unload;
+    lv_obj_t* load_label;
     lv_obj_t* view;
     lv_obj_t* plan;
     lv_obj_t* key;
@@ -377,7 +379,8 @@ static void picked(int target)
 static void load_clicked(lv_event_t* e)
 {
     ARG_UNUSED(e);
-    ui_send(&(struct request_msg){.action = ACTION_LOAD_PROBE});
+    ui_send(&(struct request_msg){
+        .action = op.unload ? ACTION_UNLOAD_PROBE : ACTION_LOAD_PROBE});
 }
 
 static bool grid_request(struct request_msg* r)
@@ -530,6 +533,7 @@ static void create_actions(lv_obj_t* parent)
         ui_button(parent, 0, ACTION_Y, LOAD_W, ACTION_H, load_clicked, NULL);
     lv_obj_t* load_label = ui_label(load, &font_sans_14, C_TX, "Load\nprobe");
 
+    op.load_label = load_label;
     ui_style_outline(load, C_S4, 1);
     lv_obj_set_style_text_align(load_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_line_space(load_label, -2, 0);
@@ -605,10 +609,17 @@ void probe_op_page_select(int target)
 
 void probe_op_page_update(const struct ui_view* v)
 {
+    const bool unload = v->machine.link && v->machine.tool == WIRE_PROBE_TOOL;
     bool changed = memcmp(&op.ini, &v->machine.probe, sizeof(op.ini)) != 0;
 
     op.probe_loaded = !v->machine.link || v->machine.tool == WIRE_PROBE_TOOL;
     op.ini = v->machine.probe;
+    if (unload != op.unload) {
+        op.unload = unload;
+        lv_label_set_text(
+            op.load_label,
+            unload ? "Unload\nprobe" : "Load\nprobe");
+    }
     for (int i = 0; i < SETUP_ROW_COUNT; i++) {
         const int32_t now = probe_setup_value((enum setup_row)i);
 
